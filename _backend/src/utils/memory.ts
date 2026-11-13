@@ -3,6 +3,22 @@
  * Logs process.memoryUsage() at key points so growth trajectory is visible in logs.
  */
 
+/**
+ * Force a synchronous full GC so a heavy operation's working-set (parsed ASTs,
+ * file text, etc.) is dropped and returned to the OS. Best-effort.
+ */
+export function releaseMemory(label?: string): void {
+  try {
+    const bun = (globalThis as { Bun?: { gc?: (force?: boolean) => void } }).Bun;
+    if (bun?.gc) {
+      bun.gc(true);
+      if (label) console.log(`[memory] released (${label})`);
+    }
+  } catch {
+    // GC is best-effort; never throw.
+  }
+}
+
 export function logMemory(label: string): void {
   try {
     const usage = process.memoryUsage();

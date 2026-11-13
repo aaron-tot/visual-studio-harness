@@ -1,4 +1,5 @@
-import { logMemory } from "../../utils/memory";
+import { logMemory, releaseMemory } from "../../utils/memory";
+import { reindexWorkspaceIsolated } from "./indexer/reindex-isolated";
 import type { WorkspaceGraphServiceInput } from "./types";
 import type { WorkspaceGraphService } from "./api/types";
 import { NotInitializedError } from "./errors";
@@ -89,17 +90,23 @@ export async function createWorkspaceGraphService(
       state = "indexing";
 
       _dbPath = getWorkspaceGraphDbPath(input.workspaceRoot);
-      _db = openWorkspaceGraphDb(_dbPath);
 
-      const report = await reindexWorkspace({
+      // Heavy parse runs in a throwaway child process so its multi-GB working
+      // set is returned to the OS on exit (Bun.gc does not release RSS). Open the
+      // parent's own connection only AFTER the child has written the DB (avoids
+      // any WAL/DDL lock contention).
+      const report = await reindexWorkspaceIsolated({
         workspaceRoot: input.workspaceRoot,
         dbPath: _dbPath,
         mode: "startup",
       });
+      _db = openWorkspaceGraphDb(_dbPath);
 
       console.log(
         `[workspace-graph] startup index: ${report.createdCount} created, ${report.modifiedCount} modified, ${report.deletedCount} deleted, ${report.skippedCount} skipped`
       );
+      // The parent did no parsing, so this should stay small — logged for evidence.
+      releaseMemory("after startup reindex");
       logMemory("after startup reindex");
 
       if (input.enableWatcher !== false) {
@@ -134,7 +141,7 @@ export async function createWorkspaceGraphService(
       const prevState = state;
       state = "indexing";
       const dbPath = getWorkspaceGraphDbPath(input.workspaceRoot);
-      const report = await reindexWorkspace({
+      const report = await reindexWorkspaceIsolated({
         workspaceRoot: input.workspaceRoot,
         dbPath,
         mode: "full",
@@ -143,6 +150,7 @@ export async function createWorkspaceGraphService(
       console.log(
         `[workspace-graph] reindexAll: ${report.createdCount} created, ${report.modifiedCount} modified, ${report.deletedCount} deleted, ${report.skippedCount} skipped`
       );
+      releaseMemory("reindexAll");
     },
     async getStatus() {
       const empty = { state, fileCount: 0, folderCount: 0, symbolCount: 0, languages: [] as string[], lastIndexedAt: 0, dbPath: "" };
@@ -176,6 +184,10 @@ async function processWatcherBatch(
 
   if (report.reindexedPaths.length > 0) {
     console.log(`[workspace-graph] watcher batch: ${report.reindexedPaths.length} file(s) updated`);
+    // Large batches (branch switch, npm install, build output) parse a lot of
+    // files at once — release that working-set. Small batches skip the GC to
+    // avoid per-save stutter.
+    if (report.reindexedPaths.length >= 100) releaseMemory("watcher batch");
     logMemory("after watcher reindex");
   }
 }

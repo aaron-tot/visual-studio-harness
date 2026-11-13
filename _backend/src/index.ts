@@ -48,6 +48,9 @@ import { migrateLegacyCustomTools } from "./features/custom-tools/store";
 import { migrateToSqlite } from "./storage/migrate";
 import { abortOrphanedStreamingTurns } from "./features/chat/db-trace";
 import { migrateArchivedSessions } from "./features/sessions/archive";
+import { startResourceLogger } from "./features/diagnostics/resource-logger";
+import { releaseMemory } from "./utils/memory";
+import { reindexWorkerPayload, runReindexWorker } from "./core/workspaceGraph/indexer/reindex-isolated";
 
 import { ensureGlobalSystemPromptFile } from "./agent/system-prompt";
 import { KnowledgeBaseService } from "./features/knowledge-base/knowledge-base-service";
@@ -93,6 +96,17 @@ function ensureTerminal(): void {
 }
 
 ensureTerminal();
+
+// Reindex-worker mode: this process was spawned by reindexWorkspaceIsolated to
+// run one memory-heavy workspace parse and then exit (so the OS reclaims all of
+// its memory). Do this before anything else starts, then exit. See
+// core/workspaceGraph/indexer/reindex-isolated.ts.
+{
+  const workerPayload = reindexWorkerPayload();
+  if (workerPayload) {
+    await runReindexWorker(workerPayload);
+  }
+}
 
 const STARTED_AT = Date.now();
 
@@ -147,6 +161,18 @@ const LOG_REQUESTS = false;
  */
 async function main() {
   await initLogging().catch(() => {});
+
+  // Resource diagnostics (CPU/mem/heap/event-loop/disk/DB/GPU) → {DATA_DIR}/logs.
+  // Both dev and prod; disable with VSH_DIAGNOSTICS=0. Guarded so it can never
+  // affect startup.
+  try {
+    const diag = startResourceLogger(DATA_DIR, MODE);
+    if (process.env.VSH_DIAGNOSTICS !== "0") {
+      console.log(`[diag] resource logger -> ${diag.file}`);
+    }
+  } catch (err) {
+    console.error("[diag] failed to start resource logger:", err);
+  }
 
   // Unified tools: clone builtin tool folders from source defaults when missing.
   // Once present, the data copy is authoritative and never overwritten.
@@ -294,6 +320,9 @@ async function main() {
           const unique = [...new Set(workspaceRoots)];
           await manager.initializeFromSessions(unique, { enableWatcher: true });
           console.log(`[workspace-graph] initialized for ${unique.length} unique workspace(s) from ${workspaceRoots.length} session(s)`);
+          // All workspaces are indexed concurrently; force a final full GC so the
+          // combined parse working-set is released to the OS.
+          releaseMemory("startup graphs");
         } else {
           console.log("[workspace-graph] no sessions with workspaceRoot found — waiting for lazy init");
         }

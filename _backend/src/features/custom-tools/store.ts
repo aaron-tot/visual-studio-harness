@@ -291,17 +291,36 @@ export async function migrateLegacyCustomTools(dataDir: string): Promise<number>
 }
 
 /**
- * Build the effective description with skill guide injection.
+ * A skill guide block sufficient to compute an effective tool description.
+ * Satisfied by both the `CustomTool` wire shape (`skillGuide`/`skillPushMode`/
+ * `skillId`/`skillCustomPushText`) and the folder `ToolConfig.skill` block
+ * (`guide`/`pushMode`/`id`/`customPushText`).
  */
-function buildEffectiveDescription(tool: CustomTool): string {
-  let desc = tool.description;
-  if (tool.skillGuide) {
-    const skillId = tool.skillId ?? tool.name;
+export interface EffectiveDescriptionSkill {
+  guide?: string;
+  pushMode?: "soft" | "hard" | "custom";
+  id?: string;
+  customPushText?: string;
+}
+
+/**
+ * Build the effective description with skill guide injection. When a skill
+ * guide exists, a push directive (soft/hard/custom) is appended so the LLM
+ * knows to read it. No guide → the description is returned unchanged.
+ */
+export function buildEffectiveDescription(
+  description: string,
+  name: string,
+  skill?: EffectiveDescriptionSkill
+): string {
+  let desc = description;
+  if (skill?.guide) {
+    const skillId = skill.id ?? name;
     let pushText: string;
-    if (tool.skillPushMode === "hard") {
+    if (skill.pushMode === "hard") {
       pushText = `MUST read the skill guide (skill ID: ${skillId}) before using this tool. Use the skill tool to read it.`;
-    } else if (tool.skillPushMode === "custom") {
-      pushText = tool.skillCustomPushText ?? `A skill guide exists for this tool (skill ID: ${skillId}). You may read it with the skill tool if needed.`;
+    } else if (skill.pushMode === "custom") {
+      pushText = skill.customPushText ?? `A skill guide exists for this tool (skill ID: ${skillId}). You may read it with the skill tool if needed.`;
     } else {
       pushText = `A skill guide exists for this tool (skill ID: ${skillId}). You may read it with the skill tool if needed.`;
     }
@@ -348,7 +367,12 @@ export function schemaToZod(schema: Record<string, unknown>): z.ZodTypeAny {
 export function customToolToToolDef(tool: CustomTool): ToolDef {
   return {
     name: tool.name,
-    description: buildEffectiveDescription(tool),
+    description: buildEffectiveDescription(tool.description, tool.name, {
+      guide: tool.skillGuide,
+      pushMode: tool.skillPushMode,
+      id: tool.skillId,
+      customPushText: tool.skillCustomPushText,
+    }),
     inputSchema: schemaToZod(tool.inputSchema),
     permissionDefault: tool.permissionDefault ?? "ask",
     execute: async (): Promise<ToolResult> => ({

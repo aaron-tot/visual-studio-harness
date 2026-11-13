@@ -42,6 +42,7 @@ export function registerCustomToolsRoutes(app: FastifyInstance, dataDir: string)
       skillPushMode: body.skillPushMode ?? undefined,
       skillId: body.skillId?.trim() ?? undefined,
       skillCustomPushText: body.skillCustomPushText?.trim() ?? undefined,
+      skillTags: Array.isArray(body.skillTags) ? body.skillTags : undefined,
     };
     await writeCustomTool(dataDir, tool);
     return { ok: true, tool };
@@ -65,6 +66,7 @@ export function registerCustomToolsRoutes(app: FastifyInstance, dataDir: string)
       skillPushMode: body.skillPushMode ?? existing.skillPushMode,
       skillId: body.skillId !== undefined ? (body.skillId?.trim() ?? undefined) : existing.skillId,
       skillCustomPushText: body.skillCustomPushText !== undefined ? (body.skillCustomPushText?.trim() ?? undefined) : existing.skillCustomPushText,
+      skillTags: body.skillTags !== undefined ? (Array.isArray(body.skillTags) ? body.skillTags : undefined) : existing.skillTags,
     };
     await writeCustomTool(dataDir, updated);
     return { ok: true, tool: updated };

@@ -166,6 +166,7 @@ export const customToolTool: ToolDef = {
             skillPushMode: args.skillPushMode ?? existing.skillPushMode,
             skillId: args.skillId !== undefined ? (args.skillId?.trim() ?? undefined) : existing.skillId,
             skillCustomPushText: args.skillCustomPushText !== undefined ? (args.skillCustomPushText?.trim() ?? undefined) : existing.skillCustomPushText,
+            skillTags: args.skillTags !== undefined ? args.skillTags : existing.skillTags,
           };
 
           await writeCustomTool(ctx.dataDir!, updated);

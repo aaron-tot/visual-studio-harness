@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readToolConfig } from "../../config/tool-config";
-import { schemaToZod } from "../custom-tools/store";
+import { schemaToZod, buildEffectiveDescription } from "../custom-tools/store";
 import { classifyPath, resolveWorkspacePath, SandboxError } from "./sandbox";
 import { resolveAccessiblePath } from "./path-access";
 import {
@@ -585,7 +585,11 @@ export function folderToToolDef(
 ): ToolDef {
   return {
     name: folder.config.name,
-    description: folder.config.description,
+    description: buildEffectiveDescription(
+      folder.config.description,
+      folder.config.name,
+      folder.config.skill
+    ),
     inputSchema: schemaToZod(folder.config.inputSchema),
     permissionDefault: folder.config.permissionDefault,
     execute: async (args: unknown, baseCtx: BaseToolContext): Promise<ToolResult> => {

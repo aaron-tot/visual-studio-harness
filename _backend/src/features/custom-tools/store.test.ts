@@ -11,6 +11,7 @@ import {
   loadCustomToolDefs,
   migrateLegacyCustomTools,
   codeToEntryModule,
+  buildEffectiveDescription,
   __setWriteCustomToolFailureHook,
 } from "./store";
 import type { BaseToolContext } from "../tools/types";
@@ -361,5 +362,79 @@ describe("custom-tools folder store (unified folder-per-tool shape)", () => {
 
     const defs = await loadCustomToolDefs(testDir);
     expect(defs.map((d) => d.name).sort()).toEqual(["on"]);
+  });
+
+  it("buildEffectiveDescription appends the correct push directive per mode", () => {
+    const base = "Base desc";
+    // soft (default)
+    expect(buildEffectiveDescription(base, "t", { guide: "# G" })).toBe(
+      `${base}\n\nA skill guide exists for this tool (skill ID: t). You may read it with the skill tool if needed.`
+    );
+    // hard
+    expect(buildEffectiveDescription(base, "t", { guide: "# G", pushMode: "hard" })).toBe(
+      `${base}\n\nMUST read the skill guide (skill ID: t) before using this tool. Use the skill tool to read it.`
+    );
+    // custom uses the supplied text
+    expect(buildEffectiveDescription(base, "t", { guide: "# G", pushMode: "custom", customPushText: "You must read # G." })).toBe(
+      `${base}\n\nYou must read # G.`
+    );
+    // no guide → unchanged
+    expect(buildEffectiveDescription(base, "t", undefined)).toBe(base);
+  });
+
+  it("folderToToolDef exposes the effective description incl. skill push text", async () => {
+    await writeCustomTool(testDir, {
+      name: "guided",
+      description: "Guided tool",
+      inputSchema: { type: "object", properties: {} },
+      code: "return 'ok';",
+      enabled: true,
+      skillGuide: "# Guided Guide",
+      skillPushMode: "hard",
+      skillId: "guided-skill",
+    });
+
+    const defs = await loadCustomToolDefs(testDir);
+    const guided = defs.find((d) => d.name === "guided");
+    expect(guided?.description).toBe(
+      "Guided tool\n\nMUST read the skill guide (skill ID: guided-skill) before using this tool. Use the skill tool to read it."
+    );
+  });
+
+  it("updating skillTags persists prompt.json and clearing them removes it", async () => {
+    await writeCustomTool(testDir, {
+      name: "tagged",
+      description: "Tagged",
+      inputSchema: { type: "object", properties: {} },
+      code: "return 't';",
+      enabled: true,
+      skillGuide: "# Tagged Guide",
+      skillTags: ["a", "b"],
+    });
+    expect(JSON.parse(await readFile(join(testDir, "tools", "custom", "tagged", "prompt.json"), "utf-8")).tags).toEqual(["a", "b"]);
+
+    // Replace tags
+    await writeCustomTool(testDir, {
+      name: "tagged",
+      description: "Tagged",
+      inputSchema: { type: "object", properties: {} },
+      code: "return 't';",
+      enabled: true,
+      skillGuide: "# Tagged Guide",
+      skillTags: ["c"],
+    });
+    expect(JSON.parse(await readFile(join(testDir, "tools", "custom", "tagged", "prompt.json"), "utf-8")).tags).toEqual(["c"]);
+
+    // Clear tags → prompt.json removed
+    await writeCustomTool(testDir, {
+      name: "tagged",
+      description: "Tagged",
+      inputSchema: { type: "object", properties: {} },
+      code: "return 't';",
+      enabled: true,
+      skillGuide: "# Tagged Guide",
+      skillTags: [],
+    });
+    expect(existsSync(join(testDir, "tools", "custom", "tagged", "prompt.json"))).toBe(false);
   });
 });

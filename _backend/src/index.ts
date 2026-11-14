@@ -29,6 +29,7 @@ import { registerWorkspaceGraphRoutes } from "./rest/workspace-graph";
 import { registerPricingRoutes } from "./rest/pricing";
 import { registerSharedShellRoutes } from "./features/shared-shell/rest";
 import { closeAllShells } from "./features/shared-shell/manager";
+import { startShellIdleSweep, stopShellIdleSweep } from "./features/shared-shell/lifecycle";
 import { registerUpdatesRoutes } from "./features/updates/rest";
 import { checkForUpdates } from "./features/updates/check";
 import { initPricingCache } from "./features/pricing/models-dev";
@@ -301,6 +302,8 @@ async function main() {
 
   registerKnowledgeRoutes(app, knowledgeService);
   registerSharedShellRoutes(app);
+  // Auto-close idle unified shells (private + shared) with the documented 5-min TTL.
+  startShellIdleSweep();
 
   // Initialize workspace graphs in background (non-blocking) — gated by workspaceGraph config
   let reconcileInterval: ReturnType<typeof setInterval> | null = null;
@@ -373,6 +376,7 @@ async function main() {
   // process.exit() the dev server never restarts.
   const shutdown = () => {
     if (reconcileInterval) clearInterval(reconcileInterval);
+    stopShellIdleSweep();
     closeAllConnections();
     closeAllShells();
     getWorkspaceGraphManager()?.stopAll().catch(() => {});

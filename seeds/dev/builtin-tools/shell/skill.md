@@ -1,6 +1,15 @@
 # shell — shared interactive terminals
 
-The `shell` tool manages the session's live terminals. You can create **multiple shells** and act on whichever one you want, so use a separate shell per task or concern rather than reusing a single terminal for everything. Each shell is a real PTY (a `/bin/bash` process) that is **shared with the user and rendered live in their GUI** (a VSCode-style integrated terminal). Both the agent and the user can type into the **same** terminal, so use these for anything the user should see happening (edits, commands, long-running builds). All actions are scoped to the current conversation's session; the agent can only ever touch shells in its own session, never another session's terminals.
+The `shell` tool manages the session's live terminals. You can create **multiple shells** and act on whichever one you want, so use a separate shell per task or concern rather than reusing a single terminal for everything. Each shell is a real PTY (a `/bin/bash` process). By default it is **shared with the user and rendered live in their GUI** (a VSCode-style integrated terminal) — both the agent and the user can type into the **same** terminal, so use these for anything the user should see happening (edits, commands, long-running builds). All actions are scoped to the current conversation's session; the agent can only ever touch shells in its own session, never another session's terminals.
+
+### Shared vs. private shells
+
+`create` takes an optional `share` flag:
+
+- `share: true` **(default)** — the shell is a shared interactive terminal, rendered live in the user's GUI.
+- `share: false` — the shell is a **private** agent-only terminal, NOT rendered in the GUI (use this when you need an interactive PTY but the user shouldn't watch it, e.g. a throwaway remote session).
+
+Private shells are the same real PTY as shared ones, but they never appear in the GUI list; the `bash` tool's per-session shells are private in the same way.
 
 ## ALWAYS pass the specific shell `id`
 
@@ -18,7 +27,7 @@ Every per-shell action (`sendText`, `sendCommand`, `readOutput`, `resize`, `clos
 
 ## Actions
 
-- `create` — Start a new shell for the session. Optional `name` (display label) and `cwd` (working directory; defaults to the backend cwd). Returns the new shell `id`. `cwd` must be an existing directory; if it doesn't exist the action fails loudly (the shell is never registered). Use `bash`/`read` or the workspace path if you're unsure a directory exists.
+- `create` — Start a new shell for the session. Optional `name` (display label), `cwd` (working directory; defaults to the backend cwd), and `share` (`true`=shared GUI terminal [default], `false`=private agent-only). Returns the new shell `id`. `cwd` must be an existing directory; if it doesn't exist the action fails loudly (the shell is never registered). Use `bash`/`read` or the workspace path if you're unsure a directory exists.
 - `list` — List this session's shells (id, name, status, cwd, createdAt).
 - `listOutput` — Return the current output buffer for every shell in the session.
 - `sendText` — Write raw text to a shell (`id`, `text`). No newline is appended.

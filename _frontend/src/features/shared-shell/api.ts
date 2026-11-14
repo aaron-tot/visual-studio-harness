@@ -2,11 +2,16 @@ import type { Shell, ShellSnapshot } from "./types";
 
 const BASE = "/api/shared-shell";
 
-export async function createShellApi(sessionId: string, name?: string, cwd?: string): Promise<{ ok: boolean; shell?: Shell; error?: string }> {
+export async function createShellApi(
+  sessionId: string,
+  name?: string,
+  cwd?: string,
+  share?: boolean
+): Promise<{ ok: boolean; shell?: Shell; error?: string }> {
   const res = await fetch(`${BASE}/create`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId, name, cwd }),
+    body: JSON.stringify({ sessionId, name, cwd, share }),
   });
   return res.json();
 }

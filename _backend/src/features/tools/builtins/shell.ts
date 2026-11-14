@@ -34,6 +34,12 @@ const ShellActionSchema = z
     // create
     name: z.string().optional().describe("Shell name for create"),
     cwd: z.string().optional().describe("Working directory for create"),
+    share: z
+      .boolean()
+      .optional()
+      .describe(
+        "create: true = interactive terminal visibly shared in the GUI; false (default) = private persistent shell not shown in the GUI.",
+      ),
     // targeting
     id: z
       .string()
@@ -101,7 +107,15 @@ async function execute(args: ShellActionInput, ctx: BaseToolContext): Promise<To
   try {
     switch (args.action) {
       case "create": {
-        const shell = await createShell({ sessionId, name: args.name, cwd: args.cwd });
+        const shell = await createShell({
+          sessionId,
+          name: args.name,
+          cwd: args.cwd,
+          // The shell tool is the "interactive terminal shared with the user"
+          // tool — stay shared by default; pass share:false for an agent-only
+          // interactive shell (private batch is the `bash` tool's job).
+          share: args.share ?? true,
+        });
         return ok("Shell Created", { shell });
       }
 

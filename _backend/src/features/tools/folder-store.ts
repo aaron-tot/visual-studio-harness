@@ -317,7 +317,10 @@ export interface ToolServices {
    *  operations are session-scoped; a shell id is only usable when it belongs
    *  to the given session. */
   sharedShell: {
-    create: (sessionId: string, opts?: { name?: string; cwd?: string }) => Promise<import("../shared-shell/types").Shell>;
+    create: (
+      sessionId: string,
+      opts?: { name?: string; cwd?: string; share?: boolean },
+    ) => Promise<import("../shared-shell/types").Shell>;
     list: (sessionId: string) => import("../shared-shell/types").Shell[];
     getOutput: (
       id: string,
@@ -510,7 +513,8 @@ export function resolveToolCtx(
         setSessionTodosJson(id, todosJson, baseCtx.dataDir),
       // shared-shell (session-scoped interactive shells)
       sharedShell: {
-        create: (sessionId, opts) => createShell({ sessionId, name: opts?.name, cwd: opts?.cwd }),
+        create: (sessionId, opts) =>
+        createShell({ sessionId, name: opts?.name, cwd: opts?.cwd, share: opts?.share }),
         list: (sessionId) => listShells(sessionId),
         getOutput: (id, opts) => getShellOutput(id, opts),
         findForSession: (sessionId, id) => getShellForSession(sessionId, id),

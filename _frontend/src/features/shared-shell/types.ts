@@ -10,6 +10,8 @@ export interface Shell {
   status: ShellStatus;
   cwd: string;
   createdAt: number;
+  /** true = shared, visible interactive terminal; false = private (not rendered). */
+  share: boolean;
 }
 
 /** Snapshot of a shell's rendered xterm state (serialized for restore). */

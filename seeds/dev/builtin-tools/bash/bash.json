@@ -1,6 +1,6 @@
 {
   "name": "bash",
-  "description": "Run a shell command in a persistent bash session (env persists across calls).",
+  "description": "Run a shell command on a persistent private PTY shell (env & state persist across calls; real TTY so ssh/interactive works). Optional id targets a distinct reusable shell; never shown in the GUI (use the `shell` tool for a shareable terminal).",
   "entry": "index.ts",
   "inputSchema": {
     "type": "object",
@@ -20,6 +20,10 @@
       "cwd": {
         "type": "string",
         "description": "Working directory (defaults to workspace)"
+      },
+      "id": {
+        "type": "string",
+        "description": "Optional persistent-shell id. Omit to reuse the session's default shell; pass an id to get/reuse a distinct named private shell (its env/interactive state persists across calls with the same id)."
       }
     },
     "required": [

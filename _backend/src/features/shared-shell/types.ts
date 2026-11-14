@@ -10,6 +10,9 @@ export interface Shell {
   status: ShellStatus;
   cwd: string;
   createdAt: number;
+  /** Whether the shell is broadcast to the GUI as a shared, interactive terminal.
+   *  `false` = invisible persistent batch shell (used by the `bash` tool). */
+  share: boolean;
 }
 
 /** Snapshot of a shell's rendered xterm state (last live payload snapshot). */

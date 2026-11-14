@@ -1,17 +1,14 @@
-/** Shared-shell manager: owns per-session shell lifecycle metadata and routes
- *  PTY work through the Node.js PTY host (node-pty). Output streamed over the
- *  host's stdio IPC is broadcast to the frontend via WS and kept in a rolling
- *  buffer so a shell's real transcript is available from the very start.
- */
+/** Shared-shell manager: per-session shell lifecycle over the node-pty host,
+ *  with WS broadcast to the GUI and a rolling transcript buffer. */
 import { statSync } from "node:fs";
 import { broadcastToAll } from "../../ws/configPush";
 import { ptyHost } from "./pty-client";
 import type { Shell, ShellSnapshot } from "./types";
 import { validateSnapshot, fetchHostSnapshot, formatShellOutput } from "./snapshot";
 import type { ShellOutputOptions } from "./snapshot";
-import { runShellCommandOn } from "./command";
-import type { ShellCommandResult } from "./command";
-export type { ShellCommandResult, ShellOutputOptions };
+import { runShellCommandOn, runShellCommandResultOn } from "./command";
+import type { ShellCommandResult, ShellCommandResultWithExit } from "./command";
+export type { ShellCommandResult, ShellCommandResultWithExit, ShellOutputOptions };
 
 const OUTPUT_MAX_BYTES = 2 * 1024 * 1024; // rolling buffer cap
 const MAX_SHELLS_PER_SESSION = 20;
@@ -21,7 +18,9 @@ interface ManagedShell {
   buffer: string;
   cols: number;
   rows: number;
-  /** Last snapshot of the rendered xterm state, persisted by the frontend. */
+  /** Last activity (ms) — feeds the idle auto-close sweeper. */
+  lastActivity: number;
+  /** Last rendered xterm snapshot, persisted for GUI restore. */
   snapshot?: ShellSnapshot;
 }
 
@@ -44,17 +43,20 @@ function makeShellId(): string {
 }
 
 function emitCreated(shell: Shell): void {
+  if (!shell.share) return;
   broadcastToAll({ type: "shell:created", payload: { shell } });
 }
 
 function onHostData(msg: { id: string; data?: string }): void {
   const m = shellsById.get(msg.id);
   if (!m || msg.data === undefined) return;
+  m.lastActivity = Date.now();
   const prevLen = m.buffer.length;
   m.buffer += msg.data;
   if (Buffer.byteLength(m.buffer, "utf8") > OUTPUT_MAX_BYTES) {
     m.buffer = m.buffer.slice(-OUTPUT_MAX_BYTES);
   }
+  if (!m.shell.share) return;
 
   broadcastToAll({
     type: "shell:output",
@@ -68,8 +70,7 @@ function onHostExit(msg: { id: string; exitCode?: number; signal?: number | null
   m.shell.status = "stopped";
   shellsById.delete(msg.id);
   shellsBySession.get(m.shell.sessionId)?.delete(msg.id);
-  // Real removal: the shell is gone, so tell every client to drop it from the
-  // UI list (a bare status change would leave a dead shell lingering).
+  if (!m.shell.share) return;
   broadcastToAll({
     type: "shell:closed",
     payload: { id: msg.id, sessionId: m.shell.sessionId },
@@ -84,6 +85,7 @@ function onHostCreated(msg: { id: string; pid?: number }): void {
 function onHostError(msg: { id: string; message?: string }): void {
   const m = shellsById.get(msg.id);
   if (m) m.shell.status = "error";
+  if (!m?.shell.share) return;
   broadcastToAll({
     type: "shell:updated",
     payload: { id: msg.id, sessionId: m?.shell.sessionId, status: "error", message: msg.message },
@@ -96,15 +98,19 @@ ptyHost.on("exit", onHostExit);
 ptyHost.on("created", onHostCreated);
 ptyHost.on("error", onHostError);
 
-export async function createShell(opts: { sessionId: string; name?: string; cwd?: string }): Promise<Shell> {
+export async function createShell(opts: {
+  sessionId: string;
+  name?: string;
+  cwd?: string;
+  id?: string;
+  share?: boolean;
+}): Promise<Shell> {
   await ensureHost();
 
   const sessionId = opts.sessionId?.trim();
   if (!sessionId) throw new Error("sessionId is required to create a shell");
 
-  // Resolve the working directory up-front and fail loudly if it cannot be
-  // used — a node-pty spawn with an invalid cwd silently produces an unusable
-  // shell, which is what made shells appear "created" but unreachable.
+  // Resolve + validate cwd up-front so an invalid spawn fails loudly.
   const cwd = opts.cwd?.trim() || process.cwd();
   try {
     const st = statSync(cwd);
@@ -119,7 +125,8 @@ export async function createShell(opts: { sessionId: string; name?: string; cwd?
     throw new Error(`Too many shells for this session (max ${MAX_SHELLS_PER_SESSION})`);
   }
 
-  const id = makeShellId();
+  const id = opts.id ?? makeShellId();
+  const share = opts.share ?? false;
   const shell: Shell = {
     id,
     name: opts.name ?? `Shell ${sessionMap.size + 1}`,
@@ -127,26 +134,23 @@ export async function createShell(opts: { sessionId: string; name?: string; cwd?
     status: "starting",
     cwd,
     createdAt: Date.now(),
+    share,
   };
 
-  shellsById.set(id, { shell, buffer: "", cols: 80, rows: 24 });
+  shellsById.set(id, { shell, buffer: "", cols: 80, rows: 24, lastActivity: Date.now() });
   sessionMap.set(id, shellsById.get(id)!);
   shellsBySession.set(sessionId, sessionMap);
 
-  ptyHost.create(id, {
-    shell: "/bin/bash",
-    args: ["-l"],
-    cwd,
-    cols: 80,
-    rows: 24,
-  });
+  ptyHost.create(id, { shell: "/bin/bash", args: ["-l"], cwd, cols: 80, rows: 24 });
 
   emitCreated(shell);
   return shell;
 }
 
 export function writeToShell(id: string, data: string): void {
-  if (!shellsById.has(id)) throw new Error(`Shell ${id} not running`);
+  const m = shellsById.get(id);
+  if (!m) throw new Error(`Shell ${id} not running`);
+  m.lastActivity = Date.now();
   ptyHost.write(id, data);
 }
 
@@ -158,6 +162,7 @@ export function resizeShell(id: string, cols: number, rows: number): void {
   }
   m.cols = cols;
   m.rows = rows;
+  m.lastActivity = Date.now();
   ptyHost.resize(id, cols, rows);
 }
 
@@ -165,10 +170,10 @@ export function closeShell(id: string): void {
   ptyHost.kill(id);
   const m = shellsById.get(id);
   if (m) {
+    const { share } = m.shell;
     shellsBySession.get(m.shell.sessionId)?.delete(id);
     shellsById.delete(id);
-    // Tell every client to drop the shell from its UI list (local kill below may
-    // race the host exit event, and onHostExit would early-return once removed).
+    if (!share) return;
     broadcastToAll({
       type: "shell:closed",
       payload: { id, sessionId: m.shell.sessionId },
@@ -195,6 +200,20 @@ export async function runShellCommand(
   );
 }
 
+/** Run to completion and return output + exit code (private/bash path). */
+export async function runShellCommandResult(
+  id: string,
+  command: string,
+  { timeoutMs = 30000 }: { timeoutMs?: number } = {}
+): Promise<ShellCommandResultWithExit> {
+  return runShellCommandResultOn(
+    { get: (sid) => shellsById.get(sid), write: writeToShell },
+    id,
+    command,
+    timeoutMs
+  );
+}
+
 export async function getShellOutput(id: string, opts?: ShellOutputOptions): Promise<string> {
   const m = shellsById.get(id);
   if (!m) return "";
@@ -207,9 +226,7 @@ export async function getShellOutputRaw(id: string, opts?: ShellOutputOptions): 
   return formatShellOutput(id, m.buffer, opts, true);
 }
 
-/** Store the last rendered xterm snapshot for a shell so a later frontend
- *  refresh can restore the exact coloured view. Fails loudly on invalid
- *  geometry or empty serialized payload. */
+/** Store the last rendered xterm snapshot for exact GUI restore on refresh. */
 export function setShellSnapshot(id: string, snap: ShellSnapshot): void {
   const m = shellsById.get(id);
   if (!m) throw new Error(`Shell ${id} not running`);
@@ -223,10 +240,7 @@ export async function getShellSnapshot(id: string): Promise<ShellSnapshot | null
   return (await fetchHostSnapshot(id)) ?? m.snapshot ?? null;
 }
 
-/** Look up a shell by id, but only if it belongs to `sessionId`. Returns undefined
- * when the shell does not exist OR belongs to a different session — used by the
- * agent tool to enforce per-session scoping.
- */
+/** Look up a shell by id, only if it belongs to `sessionId` (per-session scoping). */
 export function getShellForSession(sessionId: string, id: string): Shell | undefined {
   const m = shellsById.get(id);
   if (!m || m.shell.sessionId !== sessionId) return undefined;
@@ -238,7 +252,9 @@ export function closeAllShellsForSession(sessionId: string): void {
   if (!sessionMap) return;
   for (const id of [...sessionMap.keys()]) {
     ptyHost.kill(id);
+    const shared = shellsById.get(id)?.shell.share ?? false;
     shellsById.delete(id);
+    if (!shared) continue;
     broadcastToAll({
       type: "shell:closed",
       payload: { id, sessionId },
@@ -252,12 +268,28 @@ export function closeAllShells(): void {
   for (const id of ids) {
     ptyHost.kill(id);
     const m = shellsById.get(id);
-    broadcastToAll({
-      type: "shell:closed",
-      payload: { id, sessionId: m?.shell.sessionId },
-    });
+    if (m?.shell.share) {
+      broadcastToAll({
+        type: "shell:closed",
+        payload: { id, sessionId: m.shell.sessionId },
+      });
+    }
   }
   shellsById.clear();
   shellsBySession.clear();
   ptyHost.close();
+}
+
+/** Idle tracking snapshot for the auto-close sweeper (manager-agnostic callers). */
+export function getShellsIdleInfo(): Array<{
+  id: string;
+  sessionId: string;
+  share: boolean;
+  lastActivity: number;
+}> {
+  const out: Array<{ id: string; sessionId: string; share: boolean; lastActivity: number }> = [];
+  for (const [id, m] of shellsById) {
+    out.push({ id, sessionId: m.shell.sessionId, share: m.shell.share, lastActivity: m.lastActivity });
+  }
+  return out;
 }

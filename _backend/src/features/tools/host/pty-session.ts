@@ -1,166 +1,71 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { DEFAULT_BASH_MAX_BYTES, truncateText } from "../format";
+/* Unified shell session (bash-tool path).
+ *
+ * The `bash` tool's "persistent per-session bash" now runs on the SAME PTY
+ * layer as the shared-shell feature: a private (share:false) node-pty shell is
+ * lazily created per session (addressed by an id, default = sessionId) and kept
+ * alive across calls. Env and interactive state (e.g. an ssh connection) persist
+ * between calls, the shell is a real TTY, and a hung command times out without
+ * destroying the session — the caller can resume it via the same shell id.
+ *
+ * Public API is unchanged from the old pipe-based implementation so the `bash`
+ * tool, folder-store ctx, and session-abort wiring keep working.
+ */
+import { truncateText, DEFAULT_BASH_MAX_BYTES } from "../format";
+import { createShell, getShellForSession, getShellsIdleInfo, runShellCommandResult, closeShell } from "../../shared-shell/manager";
+import type { Shell } from "../../shared-shell/types";
 
-interface Session {
-  proc: ChildProcessWithoutNullStreams;
-  cwd: string;
-  buffer: string;
-  waiters: Array<{
-    marker: string;
-    resolve: (out: { stdout: string; exitCode: number | null }) => void;
-    reject: (err: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
-  }>;
-}
-
-const sessions = new Map<string, Session>();
-
-function stripAnsi(s: string): string {
-  return s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "").replace(/\r/g, "");
-}
-
-function createSession(sessionId: string, cwd: string): Session {
-  const proc = spawn("bash", ["--noprofile", "--norc"], {
-    cwd,
-    env: {
-      ...process.env,
-      TERM: "dumb",
-      PS1: "",
-    },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
-  const session: Session = {
-    proc,
-    cwd,
-    buffer: "",
-    waiters: [],
-  };
-
-  const onData = (chunk: Buffer) => {
-    session.buffer += chunk.toString("utf-8");
-    // check waiters for marker
-    for (let i = 0; i < session.waiters.length; ) {
-      const w = session.waiters[i];
-      const idx = session.buffer.indexOf(w.marker);
-      if (idx === -1) {
-        i++;
-        continue;
-      }
-      const raw = session.buffer.slice(0, idx);
-      session.buffer = session.buffer.slice(idx + w.marker.length);
-      // parse exit code line just before marker if present
-      const exitMatch = raw.match(/__VSH_EXIT:(\d+)\s*$/);
-      let stdout = raw;
-      let exitCode: number | null = null;
-      if (exitMatch) {
-        exitCode = parseInt(exitMatch[1], 10);
-        stdout = raw.slice(0, exitMatch.index);
-      }
-      clearTimeout(w.timer);
-      session.waiters.splice(i, 1);
-      session.buffer = "";
-      w.resolve({ stdout, exitCode });
-    }
-  };
-
-  proc.stdout.on("data", onData);
-  proc.stderr.on("data", onData);
-  proc.on("exit", () => {
-    sessions.delete(sessionId);
-    for (const w of session.waiters) {
-      clearTimeout(w.timer);
-      w.reject(new Error("ERROR bash: shell session exited"));
-    }
-    session.waiters = [];
-  });
-
-  sessions.set(sessionId, session);
-  return session;
-}
-
-function getOrCreate(sessionId: string, cwd: string): Session {
-  const existing = sessions.get(sessionId);
-  if (existing && !existing.proc.killed) {
-    return existing;
-  }
-  return createSession(sessionId, cwd);
-}
-
-export async function runInPersistentBash(opts: {
+export interface BashRunOpts {
   sessionId: string;
+  /** Explicit private-shell id (default: sessionId). Lets callers fork/name
+   *  multiple bash shells and resume a specific one across calls. */
+  id?: string;
   cwd: string;
   command: string;
   timeoutMs: number;
   abortSignal?: AbortSignal;
-}): Promise<{ output: string; exitCode: number | null }> {
-  const session = getOrCreate(opts.sessionId, opts.cwd);
-  const marker = `__VSH_DONE_${Date.now()}_${Math.random().toString(36).slice(2)}__`;
-
-  const resultPromise = new Promise<{ stdout: string; exitCode: number | null }>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      session.waiters = session.waiters.filter((w) => w.marker !== marker);
-      try {
-        session.proc.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
-      sessions.delete(opts.sessionId);
-      reject(new Error(`ERROR bash: timed out after ${opts.timeoutMs}ms`));
-    }, opts.timeoutMs);
-
-    session.waiters.push({ marker, resolve, reject, timer });
-
-    if (opts.abortSignal) {
-      const onAbort = () => {
-        session.waiters = session.waiters.filter((w) => w.marker !== marker);
-        clearTimeout(timer);
-        try {
-          session.proc.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-        sessions.delete(opts.sessionId);
-        reject(new Error("ERROR bash: aborted"));
-      };
-      if (opts.abortSignal.aborted) onAbort();
-      else opts.abortSignal.addEventListener("abort", onAbort, { once: true });
-    }
-  });
-
-  // Run command, print exit code, then marker on its own line
-  const script = [
-    `cd ${shellQuote(opts.cwd)} 2>&1 || { echo "__VSH_EXIT:1"; echo "${marker}"; exit 1; }`,
-    opts.command,
-    `echo "__VSH_EXIT:$?"`,
-    `echo "${marker}"`,
-  ].join("\n") + "\n";
-
-  session.proc.stdin.write(script);
-
-  const { stdout, exitCode } = await resultPromise;
-  const cleaned = stripAnsi(stdout);
-  const { text } = truncateText(cleaned, DEFAULT_BASH_MAX_BYTES);
-  return { output: text, exitCode };
 }
 
-function shellQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
+/** Get (or lazily create) the persistent PRIVATE PTY shell for `id`, scoped to
+ *  the session. Invisible to the GUI and reusable across bash calls. */
+async function getOrCreatePrivateShell(opts: { sessionId: string; id: string; cwd?: string }): Promise<Shell> {
+  const existing = getShellForSession(opts.sessionId, opts.id);
+  if (existing) {
+    if (existing.share) throw new Error(`Shell ${opts.id} is shared — manage it with the shared-shell tool`);
+    return existing;
+  }
+  return createShell({ sessionId: opts.sessionId, id: opts.id, cwd: opts.cwd, share: false });
+}
+
+function closeAllPrivateShells(): void {
+  for (const info of getShellsIdleInfo()) {
+    if (info.share) continue;
+    try {
+      closeShell(info.id);
+    } catch {
+      /* best-effort close */
+    }
+  }
+}
+
+export async function runInPersistentBash(opts: BashRunOpts): Promise<{ output: string; exitCode: number | null }> {
+  const id = opts.id?.trim() || opts.sessionId;
+  try {
+    const shell = await getOrCreatePrivateShell({ sessionId: opts.sessionId, id, cwd: opts.cwd });
+    const res = await runShellCommandResult(shell.id, opts.command, { timeoutMs: opts.timeoutMs });
+    return { output: truncateText(res.output, DEFAULT_BASH_MAX_BYTES).text, exitCode: res.exitCode };
+  } catch (err) {
+    return { output: err instanceof Error ? err.message : String(err), exitCode: null };
+  }
 }
 
 export function killBashSession(sessionId: string): void {
-  const s = sessions.get(sessionId);
-  if (!s) return;
   try {
-    s.proc.kill("SIGKILL");
+    closeShell(sessionId);
   } catch {
-    // ignore
+    /* best-effort close */
   }
-  sessions.delete(sessionId);
 }
 
 export function killAllBashSessions(): void {
-  for (const [id] of sessions) {
-    killBashSession(id);
-  }
+  closeAllPrivateShells();
 }

@@ -28,6 +28,10 @@
         "type": "string",
         "description": "Working directory (create)"
       },
+      "share": {
+        "type": "boolean",
+        "description": "create: true (default) = shared terminal rendered in the GUI; false = private agent-only terminal"
+      },
       "id": {
         "type": "string",
         "description": "The specific shell id to act on (required for sendText/sendCommand/readOutput/resize/close). Get it from `list`/`listOutput`."

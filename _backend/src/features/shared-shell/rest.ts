@@ -14,13 +14,15 @@ import {
 
 export function registerSharedShellRoutes(app: FastifyInstance): void {
   app.post("/api/shared-shell/create", async (request) => {
-    const body = request.body as { sessionId?: string; name?: string; cwd?: string } | null;
+    const body = request.body as
+      | { sessionId?: string; name?: string; cwd?: string; share?: boolean }
+      | null;
     const sessionId = body?.sessionId;
     if (!sessionId?.trim()) {
       return { error: "sessionId is required" };
     }
     try {
-      const shell = await createShell({ sessionId, name: body?.name, cwd: body?.cwd });
+      const shell = await createShell({ sessionId, name: body?.name, cwd: body?.cwd, share: body?.share });
       return { ok: true, shell };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

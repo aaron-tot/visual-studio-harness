@@ -14,7 +14,8 @@ const DANGEROUS = [
 
 export const bashTool: ToolDef = {
   name: "bash",
-  description: "Run a shell command in a persistent bash session (env persists across calls).",
+  description:
+    "Run a shell command on a persistent private PTY shell (env & state persist across calls; real TTY so ssh/interactive works; a hung command times out without killing the session). Optional `id` targets a distinct reusable shell. Never shown in the GUI — this is a private/background shell; use the `shell` tool with share:true for a user-visible terminal.",
   permissionDefault: "ask",
   outputFields: [
     { name: "exitCode", type: "integer", description: "Exit code (null if timed out)", required: false },
@@ -37,6 +38,12 @@ export const bashTool: ToolDef = {
       .string()
       .optional()
       .describe("Working directory (defaults to workspace)"),
+    id: z
+      .string()
+      .optional()
+      .describe(
+        "Optional persistent session id. Each unique id gets its own sticky private shell; omit or use the same id (e.g. your session) to reuse the session's shell and keep env/ssh state across calls.",
+      ),
   }),
   execute: async (args, ctx) => {
     for (const re of DANGEROUS) {
@@ -56,6 +63,7 @@ export const bashTool: ToolDef = {
     const timeoutMs = Math.max(min, Math.min(max, args.timeout_ms ?? def));
     const { output, exitCode } = await runInPersistentBash({
       sessionId: ctx.sessionId,
+      id: args.id,
       cwd,
       command: args.command,
       timeoutMs,

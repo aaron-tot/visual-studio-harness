@@ -21,7 +21,7 @@ interface SharedShellState {
   /** Fetch the shell list for a session from the backend. */
   listShells: (sessionId: string) => Promise<void>;
   /** Create a shell for a session via the backend. */
-  createShell: (sessionId: string, name?: string) => Promise<Shell>;
+  createShell: (sessionId: string, name?: string, share?: boolean) => Promise<Shell>;
   /** Close (remove) a shell for a session via the backend. */
   closeShell: (sessionId: string, shellId: string) => Promise<void>;
   /** Activate a shell for a session. */
@@ -67,6 +67,7 @@ export function initSharedShellWs(): () => void {
     if (!isShellMsg(data)) return;
     if (data.type !== "shell:created" || !data.payload?.shell) return;
     const shell = data.payload.shell;
+    if (!shell.share) return; // private batch shell — not shown in the GUI
     useSharedShellStore.setState((s) => ({
       bySession: {
         ...s.bySession,
@@ -123,18 +124,21 @@ export const useSharedShellStore = create<SharedShellState>((set, get) => ({
 
   listShells: async (sessionId) => {
     const { shells } = await listShellsApi(sessionId);
+    // The GUI only surfaces shared (visible) shells; private batch shells are
+    // managed by the agent's `bash` tool and must not render here.
+    const shared = shells.filter((s) => s.share);
     // NOTE: no per-shell output prefetch here. Each mounted ShellTerminal
     // restores its own snapshot (getShellSnapshotApi) on first show, and live WS
     // deltas land in outputByShell as they arrive. Prefetching the full PTY log
     // into outputByShell would replay it raw (with all colour/control escapes)
     // on top of a proper snapshot restore.
     set((s) => ({
-      bySession: { ...s.bySession, [sessionId]: shells },
+      bySession: { ...s.bySession, [sessionId]: shared },
     }));
   },
 
-  createShell: async (sessionId, name) => {
-    const res = await createShellApi(sessionId, name);
+  createShell: async (sessionId, name, share = true) => {
+    const res = await createShellApi(sessionId, name, undefined, share);
     if (!res.ok || !res.shell) {
       throw new Error(res.error || "Failed to create shell");
     }

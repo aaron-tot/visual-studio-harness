@@ -205,9 +205,12 @@ async function generatePtyRuntimeEmbed(): Promise<void> {
   }
   const releaseDir = join(nodePtyPkg, "build", "Release");
   if (existsSync(releaseDir)) {
-    const natives = await readdir(releaseDir);
+    const natives = await readdir(releaseDir, { withFileTypes: true });
     for (const n of natives) {
-      await addFile(`node-pty/build/Release/${n}`, join(releaseDir, n));
+      // node-gyp leaves intermediate artifacts (obj.target/, .deps/) in Release;
+      // only the loose native binaries (pty.node, spawn-helper) belong in the embed.
+      if (!n.isFile()) continue;
+      await addFile(`node-pty/build/Release/${n.name}`, join(releaseDir, n.name));
     }
   }
   await addFile("node-pty/package.json", join(nodePtyPkg, "package.json"));

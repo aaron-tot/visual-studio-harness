@@ -133,8 +133,12 @@ export function ShellTerminal({ shell, active = false }: ShellTerminalProps) {
       const fit = fitRef.current;
       if (!term || !fit) return;
 
-      if (!hydratedRef.current) {
+      const alreadyHydrated = hydratedRef.current;
+      if (!alreadyHydrated) {
         hydratingRef.current = true;
+        // Don't blink/redraw the cursor while restoring content (a blinking
+        // block on a half-drawn terminal reads as a flash).
+        term.options.cursorBlink = false;
         let snapshot: ShellSnapshot | null = null;
         try {
           const res = await getShellSnapshotApi(shell.id);
@@ -147,33 +151,42 @@ export function ShellTerminal({ shell, active = false }: ShellTerminalProps) {
           return;
         }
 
+        // Batch snapshot + any pending live output into ONE write so the
+        // terminal draws once instead of flashing between two writes.
+        let payload = "";
         if (snapshot && snapshot.serialized && snapshot.cols > 0 && snapshot.rows > 0) {
           lastPushedRef.current = { cols: snapshot.cols, rows: snapshot.rows };
           term.resize(snapshot.cols, snapshot.rows);
-          await writeDone(term, snapshot.serialized);
+          payload += snapshot.serialized;
+        }
+        const pending = useSharedShellStore.getState().outputByShell[shell.id];
+        if (pending) {
+          payload += pending;
+          useSharedShellStore.setState((s) => ({
+            outputByShell: { ...s.outputByShell, [shell.id]: "" },
+          }));
         }
         if (cancelled) {
           hydratingRef.current = false;
           return;
         }
+        await writeDone(term, payload);
 
         hydratedRef.current = true;
-        const pending = useSharedShellStore.getState().outputByShell[shell.id];
-        if (pending) {
-          await writeDone(term, pending);
-          useSharedShellStore.setState((s) => ({
-            outputByShell: { ...s.outputByShell, [shell.id]: "" },
-          }));
-        }
+        term.options.cursorBlink = true;
         hydratingRef.current = false;
       }
       if (cancelled) return;
-      // Fit only if the viewport size differs. fit() after a same-size
-      // restore moves the blinking cursor off the prompt.
-      const before = { cols: term.cols, rows: term.rows };
-      fit.fit();
-      if (term.cols !== before.cols || term.rows !== before.rows) {
-        pushSize();
+      // Fit only when the rendered size differs from the last-sent size. A
+      // same-size re-fit redraws the whole buffer and reads as a flash when
+      // re-activating an already-rendered shell tab (first hydrate always fits).
+      const last = lastPushedRef.current;
+      if (!alreadyHydrated || !last || term.cols !== last.cols || term.rows !== last.rows) {
+        const before = { cols: term.cols, rows: term.rows };
+        fit.fit();
+        if (term.cols !== before.cols || term.rows !== before.rows) {
+          pushSize();
+        }
       }
       term.focus();
     });

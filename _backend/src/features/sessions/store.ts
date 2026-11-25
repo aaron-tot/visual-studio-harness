@@ -22,7 +22,6 @@ import {
   getTurnDetail,
 } from "../chat/project-chat";
 import { sessionHasTurns } from "../chat/db-trace";
-import { moveSessionToArchive } from "./archive";
 import { closeAllShellsForSession } from "../shared-shell/manager";
 
 export interface ListSessionsOptions {
@@ -73,9 +72,12 @@ export async function createSession(
 export async function deleteSession(dataDir: string, id: string): Promise<void> {
   // Close any live shared-shells owned by this session before archiving.
   closeAllShellsForSession(id);
-  // Copy into the archive DB, then remove from live (soft archive rows in the
-  // live DB become truly absent — live is the only DB every navigation path reads).
-  moveSessionToArchive(dataDir, id);
+  // Soft-archive: flag the row so it drops out of listSessions immediately
+  // (which filters archived = 0). The physical move into the sibling archive DB
+  // is deferred to the boot migration (migrateArchivedSessions), keeping this
+  // request fast and free of disk/DB-lock failures. Until then the flagged rows
+  // remain in the live DB but are hidden from every navigation path.
+  updateSessionFields(id, { archived: true }, dataDir);
 }
 
 export async function renameSession(

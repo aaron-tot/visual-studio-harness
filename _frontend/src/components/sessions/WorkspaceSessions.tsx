@@ -51,8 +51,11 @@ export function WorkspaceSessions({ workspace, label, sessions }: WorkspaceSessi
   return (
     <div className="mb-2 last:mb-0">
       <p
-        className="text-[10px] tracking-wider text-zinc-500 font-medium px-1 pt-2 pb-1.5 truncate"
-        title={workspace || undefined}
+        className="text-[10px] tracking-wider text-zinc-500 font-medium px-1 pt-2 pb-1.5 truncate cursor-pointer"
+        title={workspace ? `${workspace} — click to copy` : undefined}
+        onClick={() => {
+          if (workspace) navigator.clipboard?.writeText(workspace);
+        }}
       >
         {label}
       </p>

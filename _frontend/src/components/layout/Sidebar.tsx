@@ -111,7 +111,14 @@ export function Sidebar({ search }: SidebarProps) {
       >
         <TestingV3Tab search={search} />
         <div className="mt-auto px-3 py-2 text-[10px] text-zinc-600 select-none relative group/version flex items-center gap-1.5">
-          <span>{appInfo?.version ? `${appInfo.version} (${import.meta.env.DEV ? "Dev" : "Prod"})` : FULL_VERSION}</span>
+          <span
+            onClick={() => {
+              const v = appInfo?.version ?? FULL_VERSION;
+              navigator.clipboard?.writeText(v);
+            }}
+            title="Click to copy version"
+            className="cursor-pointer select-none"
+          >{appInfo?.version ? `${appInfo.version} (${import.meta.env.DEV ? "Dev" : "Prod"})` : FULL_VERSION}</span>
           {import.meta.env.DEV && (
             <button
               onClick={async () => {

@@ -64,6 +64,8 @@ export type MessagePartType =
       retries?: RetryEntry[];
       /** Provider name for display (e.g., "Nvidia", "OpenAI", "Anthropic"). */
       providerName?: string;
+      /** Model name for display/context on the errored part. */
+      modelName?: string;
       _seq?: number;
     };
 

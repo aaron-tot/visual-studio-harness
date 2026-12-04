@@ -10,7 +10,7 @@ import {
   partsFromSnapshot,
 } from "./parts-util";
 import type { ChatState, RetryCountdownState } from "./types";
-import type { RetryEntry } from "../../../../_shared/types";
+import type { MessagePartType, RetryEntry } from "../../../../_shared/types";
 import {
   getSession,
   getTurns,

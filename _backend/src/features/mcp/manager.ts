@@ -21,7 +21,9 @@ function resolveConfig<T>(obj: T): T | null {
     return resolveEnvVars(obj) as T;
   }
   if (obj && typeof obj === "object") {
-    const result: Record<string, unknown> = Array.isArray(obj) ? [] : {};
+    // Preserve array-ness (returned `as T`) while allowing string-keyed writes;
+    // `[]`/`{}` alone don't satisfy the `Record<string, unknown>` index signature.
+    const result = (Array.isArray(obj) ? [] : {}) as Record<string, unknown>;
     for (const [key, val] of Object.entries(obj)) {
       if (typeof val === "string") {
         const resolved = resolveEnvVars(val);

@@ -430,7 +430,7 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
   // harmless (the guard fires but returns early).
   useEffect(() => {
     if (sessionId) return;
-    const agent = config.defaultAgent && config.agents?.[config.defaultAgent];
+    const agent = config.defaultAgent ? config.agents?.[config.defaultAgent] : undefined;
     setCurrentConfig({
       agentName: config.defaultAgent ?? null,
       providerName: agent?.providerName || config.defaultProvider || "",

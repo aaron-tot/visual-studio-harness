@@ -32,13 +32,48 @@ export interface AuditEntry {
   document: AuditDocument;
 }
 
+/**
+ * Structural guard for on-disk audit documents.
+ *
+ * The audits UI reads `meta.auditType`, `meta.title`, `meta.summary`, the severity
+ * counts and `findings` without optional chaining, so a malformed or legacy-shaped
+ * `audit.json` (e.g. flat fields with no `meta` wrapper) must never reach the client —
+ * it crashes the whole Audits tab with "Cannot read properties of undefined".
+ */
+function isValidAuditDocument(doc: unknown): doc is AuditDocument {
+  if (typeof doc !== "object" || doc === null) return false;
+  const d = doc as { meta?: unknown; findings?: unknown };
+  if (typeof d.meta !== "object" || d.meta === null) return false;
+  const m = d.meta as Record<string, unknown>;
+  for (const f of ["id", "title", "auditType", "createdAt", "createdBy", "scope", "summary"]) {
+    if (typeof m[f] !== "string") return false;
+  }
+  for (const f of [
+    "totalFindings",
+    "criticalCount",
+    "highCount",
+    "mediumCount",
+    "lowCount",
+    "infoCount",
+  ]) {
+    if (typeof m[f] !== "number") return false;
+  }
+  return Array.isArray(d.findings);
+}
+
 export async function readAuditDocument(dir: string): Promise<AuditDocument | null> {
+  const file = join(dir, "audit.json");
+  let parsed: unknown;
   try {
-    const raw = await readFile(join(dir, "audit.json"), "utf-8");
-    return JSON.parse(raw) as AuditDocument;
+    parsed = JSON.parse(await readFile(file, "utf-8"));
   } catch {
     return null;
   }
+  if (!isValidAuditDocument(parsed)) {
+    console.warn(`[audits] Skipping invalid audit document (missing/malformed meta): ${file}`);
+    return null;
+  }
+  return parsed;
 }
 
 export async function listAudits(

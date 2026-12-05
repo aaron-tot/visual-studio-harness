@@ -61,6 +61,22 @@ function isValidAuditDocument(doc: unknown): doc is AuditDocument {
   return Array.isArray(d.findings);
 }
 
+/**
+ * Fail-loudly guard for the document write path.
+ *
+ * `JSON.stringify(undefined, null, 2) + "\n"` evaluates to the literal string
+ * "undefined\n" (JSON.stringify returns the value `undefined` for undefined input,
+ * which string-coerces to "undefined"). Writing that silently blanks the audit,
+ * so a missing/malformed document must throw before any mkdir/write happens.
+ */
+function assertAuditDocument(doc: unknown): asserts doc is AuditDocument {
+  if (typeof doc !== "object" || doc === null) {
+    throw new Error(
+      "audit document is required (refusing to write undefined and corrupt audit.json)",
+    );
+  }
+}
+
 export async function readAuditDocument(dir: string): Promise<AuditDocument | null> {
   const file = join(dir, "audit.json");
   let parsed: unknown;
@@ -151,6 +167,7 @@ export interface CreateAuditParams {
 export async function createAudit(
   params: CreateAuditParams
 ): Promise<{ path: string }> {
+  assertAuditDocument(params.document);
   const scope = params.scope || "global";
   const auditsDir = resolveAuditsDir(
     params.dataDir,
@@ -203,6 +220,7 @@ export async function findAuditScope(
 export async function editAudit(
   params: CreateAuditParams
 ): Promise<{ path: string; scope: AuditScope }> {
+  assertAuditDocument(params.document);
   // When scope is omitted, resolve from the existing document rather than
   // silently defaulting to global (which created duplicate global audits).
   let scope: AuditScope = params.scope || "global";

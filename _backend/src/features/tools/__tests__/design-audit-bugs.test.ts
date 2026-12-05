@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { designReadTool } from "../builtins/design_read";
@@ -7,7 +7,7 @@ import { designEditTool } from "../builtins/design_edit";
 import { designsListTool } from "../builtins/designs_list";
 import { listTool } from "../builtins/list";
 import { auditEditTool } from "../builtins/audit_edit";
-import { findAuditScope, editAudit } from "../../../rest/audits";
+import { findAuditScope, editAudit, createAudit } from "../../../rest/audits";
 
 let dataDir: string;
 let workspaceRoot: string;
@@ -220,5 +220,55 @@ describe("audit edit — resolve scope from existing doc", () => {
         sessionId: "sess-1",
       }),
     ).rejects.toThrow(/not found/);
+  });
+});
+
+describe("audit write — fail loudly on missing document", () => {
+  function validDocument(id: string) {
+    return {
+      meta: {
+        id,
+        title: id,
+        auditType: "general_audit",
+        createdAt: new Date().toISOString(),
+        createdBy: "agent",
+        scope: "global",
+        summary: "s",
+        totalFindings: 0,
+        criticalCount: 0,
+        highCount: 0,
+        mediumCount: 0,
+        lowCount: 0,
+        infoCount: 0,
+      },
+      findings: [],
+    };
+  }
+
+  it("createAudit rejects undefined document and writes nothing", async () => {
+    const name = "guarded-create";
+    await expect(
+      createAudit({ name, document: undefined as any, dataDir, scope: "global" }),
+    ).rejects.toThrow(/document/);
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(join(dataDir, "audits", name, "audit.json"))).toBe(false);
+  });
+
+  it("editAudit rejects undefined document and leaves file unchanged", async () => {
+    const name = "guarded-edit";
+    const { path } = await createAudit({
+      name,
+      document: validDocument(name),
+      dataDir,
+      scope: "global",
+    });
+    const fp = join(path, "audit.json");
+    const before = await readFile(fp, "utf-8");
+    await expect(
+      editAudit({ name, document: undefined as any, dataDir, scope: "global" }),
+    ).rejects.toThrow(/document/);
+    const after = await readFile(fp, "utf-8");
+    expect(after).toBe(before);
+    expect(after).not.toBe("undefined\n");
   });
 });

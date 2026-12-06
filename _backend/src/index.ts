@@ -2,10 +2,13 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import { join, resolve } from "node:path";
-import { mkdir, appendFile, readFile, writeFile } from "node:fs/promises";
+import { mkdir, appendFile, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { initConfigWatcher } from "./config/load";
 import { registerConfigRoutes } from "./rest/config";
+import { registerDictationRoutes } from "./rest/dictation";
+import { DictationEngine } from "./features/dictation/engine";
+import { DEFAULT_DICTATION } from "../../_shared/types/dictation";
 import { registerOAuthRoutes } from "./rest/oauth";
 import { registerSessionRoutes } from "./rest/sessions";
 import { registerMessageRoutes } from "./rest/messages";
@@ -128,21 +131,38 @@ async function initLogging() {
   if (LOG_TO_FILE) {
     const origLog = console.log;
     const origError = console.error;
+    // Cap the mirrored file and rotate once to <file>.1 so a long-running session
+    // (per-token / per-event logging, incl. the old broadcast payload dump) can't
+    // grow the log without bound and fill the disk (F4). Writes are serialized so
+    // the byte counter and rotation can't race concurrent appends.
+    const MIRROR_MAX_BYTES = 20 * 1024 * 1024;
+    let mirrorBytes = 0;
+    let mirrorChain: Promise<void> = Promise.resolve();
+    const rotateMirror = async () => {
+      try {
+        await unlink(logFile + ".1").catch(() => {});
+        await rename(logFile, logFile + ".1");
+      } catch {
+        /* best-effort; keep appending to the current file if rotation fails */
+      }
+      mirrorBytes = 0;
+    };
+    const mirror = (line: string) => {
+      mirrorChain = mirrorChain
+        .then(async () => {
+          if (mirrorBytes >= MIRROR_MAX_BYTES) await rotateMirror();
+          await appendFile(logFile, line);
+          mirrorBytes += Buffer.byteLength(line);
+        })
+        .catch(() => {});
+    };
     console.log = (...args) => {
       origLog(...args);
-      appendFile(
-        logFile,
-        args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ") + "\n"
-      ).catch(() => {});
+      mirror(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ") + "\n");
     };
     console.error = (...args) => {
       origError(...args);
-      appendFile(
-        logFile,
-        "[ERROR] " +
-          args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ") +
-          "\n"
-      ).catch(() => {});
+      mirror("[ERROR] " + args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ") + "\n");
     };
   }
 
@@ -232,11 +252,15 @@ async function main() {
   await app.register(cors, { origin: true });
   await app.register(websocket);
 
-  let currentConfig: ConfigFile = { providers: [] };
+  let currentConfig: ConfigFile = { dictation: DEFAULT_DICTATION, providers: [] };
+
+  // Speech-to-text child process; every setting it uses comes from config.
+  const dictationEngine = new DictationEngine(() => currentConfig.dictation);
 
   const watcher = await initConfigWatcher(DATA_DIR, (config) => {
     currentConfig = config;
     broadcastConfig(config);
+    void dictationEngine.reconcile();
     getMcpManager().reconfigure(config).catch((err) => {
       console.error("[mcp] Failed to reconfigure:", err);
     });
@@ -271,7 +295,9 @@ async function main() {
 
   registerConfigRoutes(app, DATA_DIR, () => currentConfig, (c) => {
     currentConfig = c;
+    void dictationEngine.reconcile();
   });
+  registerDictationRoutes(app, dictationEngine);
   registerOAuthRoutes(app, DATA_DIR);
   registerSessionRoutes(app, DATA_DIR);
   registerMessageRoutes(app, DATA_DIR, () => currentConfig);
@@ -334,8 +360,48 @@ async function main() {
       }
     })();
 
+    // Per-root init failure tracking so a workspace whose `start()` keeps throwing
+    // (e.g. watcher/inotify ENOSPC, huge tree, near-full fs) is retried with
+    // exponential backoff and eventually abandoned instead of every 5s forever.
+    // Without this the reconcile loop can spawn a full reindex child on each tick,
+    // a self-sustaining storm on an already memory-starved machine (F2).
+    const initFailures = new Map<string, { attempts: number; nextAt: number }>();
+    const initializing = new Set<string>();
+    const RECONCILE_INTERVAL_MS = 5000;
+    const RECONCILE_BACKOFF_BASE_MS = RECONCILE_INTERVAL_MS;
+    const RECONCILE_BACKOFF_MAX_MS = 5 * 60 * 1000;
+    const RECONCILE_MAX_ATTEMPTS = 6;
+    let reconcileInFlight = false;
+
+    const tryInitialize = (root: string) => {
+      if (initializing.has(root)) return;
+      const fail = initFailures.get(root);
+      if (fail) {
+        if (fail.attempts >= RECONCILE_MAX_ATTEMPTS) return; // abandoned — already logged
+        if (Date.now() < fail.nextAt) return; // still backing off
+      }
+      initializing.add(root);
+      manager
+        .initializeForWorkspace(root, { enableWatcher: true })
+        .then(() => { initFailures.delete(root); })
+        .catch((err) => {
+          const attempts = (initFailures.get(root)?.attempts ?? 0) + 1;
+          if (attempts >= RECONCILE_MAX_ATTEMPTS) {
+            console.error(`[workspace-graph] giving up on ${root} after ${attempts} attempts:`, err);
+            initFailures.set(root, { attempts, nextAt: Infinity });
+          } else {
+            const delay = Math.min(RECONCILE_BACKOFF_BASE_MS * 2 ** (attempts - 1), RECONCILE_BACKOFF_MAX_MS);
+            initFailures.set(root, { attempts, nextAt: Date.now() + delay });
+            console.error(`[workspace-graph] init for ${root} failed (attempt ${attempts}), retrying in ${Math.round(delay / 1000)}s:`, err);
+          }
+        })
+        .finally(() => { initializing.delete(root); });
+    };
+
     // Periodically reconcile workspace graphs with active (non-archived) sessions
     reconcileInterval = setInterval(async () => {
+      if (reconcileInFlight) return; // tick still running — skip to avoid overlap
+      reconcileInFlight = true;
       try {
         const sessions = await listSessions(DATA_DIR, { includeSubagents: false, includeArchived: false });
         const activeRoots = new Set(
@@ -346,22 +412,21 @@ async function main() {
 
         // Start watchers for active workspaces that don't have one yet
         for (const root of activeRoots) {
-          if (!watched.has(root)) {
-            manager.initializeForWorkspace(root, { enableWatcher: true }).catch((err) => {
-              console.error(`[workspace-graph] failed to start watcher for ${root}:`, err);
-            });
-          }
+          if (!watched.has(root)) tryInitialize(root);
         }
 
         // Stop watchers for workspaces that no longer have active sessions
         for (const root of watched) {
           if (!activeRoots.has(root)) {
             console.log(`[workspace-graph] pruning graph for ${root} — no active sessions`);
+            initFailures.delete(root);
             manager.stop(root).catch(() => {});
           }
         }
-      } catch { /* skip if listing fails */ }
-    }, 5000);
+      } catch { /* skip if listing fails */ } finally {
+        reconcileInFlight = false;
+      }
+    }, RECONCILE_INTERVAL_MS);
   } else {
     console.log("[workspace-graph] disabled by config (workspaceGraph: false)");
   }
@@ -381,6 +446,7 @@ async function main() {
     closeAllShells();
     getWorkspaceGraphManager()?.stopAll().catch(() => {});
     closeAllDbs();
+    void dictationEngine.close();
     process.exit(0);
   };
   process.on("SIGTERM", shutdown);

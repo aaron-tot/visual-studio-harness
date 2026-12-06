@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConfigFile, ProviderConfig, SearchProviderConfig, SearchProviderType } from "../../../_shared/types/config";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 import { ConfigFileSchema } from "../config/schema";
 
 /** Known-good OpenAI-compatible base for OpenCode Zen template. */
@@ -47,7 +48,7 @@ export async function loadConfig(dataDir: string): Promise<ConfigFile> {
     }
     return config;
   } catch {
-    return { providers: [] };
+    return { dictation: DEFAULT_DICTATION, providers: [] };
   }
 }
 

@@ -10,6 +10,7 @@ import { loadSeedJoinersDefaults } from "../features/mds/paths";
 import { getSearchProviderRegistry } from "../features/tools/host/search-provider-registry";
 import { buildDefaultSearchProviders } from "./migrate";
 import { DEFAULT_ADDITIONAL_SYSTEM_INFO, DEFAULT_PHONE_UI } from "../../../_shared/types/config";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 
 /**
  * Configuration loader with live fs.watch reload.
@@ -37,6 +38,7 @@ export async function initConfigWatcher(
   // Create default config file if it doesn't exist
   if (!existsSync(configPath)) {
     const defaultConfig: ConfigFile = {
+      dictation: DEFAULT_DICTATION,
       providers: PRECONFIGURED_PROVIDERS.map((d) => ({
         displayName: d.name,
         baseUrl: d.baseUrl,

@@ -6,11 +6,13 @@ import type { ConfigFile } from "../../../_shared/types";
 import { getAgentSettings } from "../features/agents/runtime-settings";
 import { loadConfig } from "../storage/config";
 import { ConfigFileSchema } from "./schema";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 
 describe("ConfigFileSchema round-trip (spec §6)", () => {
   test("preserves toolExecutionMode, permissionRequestTimeout*, systemPromptBase", () => {
     const out = ConfigFileSchema.parse({
       providers: [],
+      dictation: DEFAULT_DICTATION,
       toolExecutionMode: "concurrent",
       permissionRequestTimeoutEnabled: true,
       permissionRequestTimeoutMs: 5000,
@@ -23,7 +25,7 @@ describe("ConfigFileSchema round-trip (spec §6)", () => {
   });
 
   test("applies defaults when keys absent", () => {
-    const out = ConfigFileSchema.parse({ providers: [] });
+    const out = ConfigFileSchema.parse({ providers: [], dictation: DEFAULT_DICTATION });
     expect(out.toolExecutionMode).toBe("sequential");
     expect(out.permissionRequestTimeoutEnabled).toBe(false);
     expect(out.permissionRequestTimeoutMs).toBe(120000);
@@ -36,7 +38,7 @@ describe("loadConfig drift guard (spec §5)", () => {
     const dir = await mkdtemp(join(tmpdir(), "vsh-config-drift-"));
     await writeFile(
       join(dir, "config.json"),
-      JSON.stringify({ providers: [], toolExecutionMode: "sequential", madeUpKey: "should-warn" }),
+      JSON.stringify({ providers: [], dictation: DEFAULT_DICTATION, toolExecutionMode: "sequential", madeUpKey: "should-warn" }),
     );
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -53,6 +55,7 @@ describe("loadConfig drift guard (spec §5)", () => {
 describe("getAgentSettings systemPromptBase fallback (spec §3)", () => {
   const globalCfg = {
     providers: [],
+    dictation: DEFAULT_DICTATION,
     systemPromptBase: { mode: "inline" as const, content: "global" },
   } as ConfigFile;
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DictationConfigSchema } from "./dictation-schema";
 
 export const ThinkingEffortSchema = z.enum(["off", "low", "medium", "high"]);
 
@@ -187,6 +188,8 @@ export const PricingConfigSchema = z.object({
 
 export const ConfigFileSchema = z.object({
   providers: z.array(ProviderConfigSchema),
+  /** Local speech-to-text settings for the dictation engine. */
+  dictation: DictationConfigSchema,
   /** @deprecated Search providers now live in each tool's `<name>.json` (`ToolConfig.searchProviders`). Kept so existing configs still load. */
   searchProviders: z.array(SearchProviderConfigSchema).default([]),
   updatesRepo: z.object({ owner: z.string(), name: z.string() }).optional(),

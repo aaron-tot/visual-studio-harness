@@ -1,4 +1,5 @@
 import type { ThinkingEffort } from "./session";
+import type { DictationConfig } from "./dictation";
 
 export interface ModelConfig {
   displayName: string;
@@ -320,6 +321,8 @@ export interface ConfigFile {
   autoContinueOnThinkingEndWindowUnit?: "seconds" | "minutes" | "hours";
   autoContinueOnThinkingEndPrompt?: string;
   headless?: boolean;
+  /** Local speech-to-text (the `vox serve` engine). Required, no defaults. */
+  dictation: DictationConfig;
   keybindings?: Record<string, string>;
   snippets?: SnippetConfig[];
   messagePanelFullWidth?: boolean;

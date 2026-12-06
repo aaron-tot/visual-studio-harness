@@ -23,7 +23,9 @@ export function registerDictationRoutes(app: FastifyInstance, engine: DictationE
 
   app.get("/api/dictation/status", (_req, reply) => run(reply, () => engine.status()));
 
-  app.post("/api/dictation/probe", (_req, reply) => run(reply, () => engine.probe()));
+  app.post<{ Body: { enginePath?: string } | undefined }>("/api/dictation/probe", (req, reply) =>
+    run(reply, () => engine.probe(req.body?.enginePath)),
+  );
 
   app.post("/api/dictation/preload", (_req, reply) => run(reply, () => engine.loadModel()));
 

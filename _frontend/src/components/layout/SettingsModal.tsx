@@ -7,6 +7,7 @@ import { TemplateProviderEditor } from "../settings/TemplateProviderEditor";
 import { AgentsPanel } from "../settings/AgentsPanel";
 import { ToolsPanel } from "../settings/ToolsPanel";
 import { GeneralPanel } from "../settings/GeneralPanel";
+import { DictationPanel } from "../settings/DictationPanel";
 import { ShortcutsPanel } from "../settings/ShortcutsPanel";
 import { TestModelsPanel } from "../settings/TestModelsPanel";
 import { KnowledgeSettingsPanel } from "../settings/KnowledgeSettingsPanel";
@@ -24,7 +25,7 @@ import { MdsScopePaths } from "../../features/mds/MdsScopePaths";
 
 const TEMPLATE_NAMES = PRECONFIGURED_PROVIDERS.map((d) => d.name);
 
-type Tab = "general" | "providers" | "agents" | "prompts" | "tools" | "context" | "knowledge" | "test-models";
+type Tab = "general" | "providers" | "agents" | "prompts" | "tools" | "context" | "knowledge" | "dictation" | "test-models";
 type ToolsSubTab = "builtin" | "custom" | "mcp";
 type PromptsSubTab = "mds" | "system";
 
@@ -108,6 +109,7 @@ export function SettingsModal({
           {tabBtn("tools", "Tools")}
           {tabBtn("context", "Context")}
           {tabBtn("knowledge", "Knowledge")}
+          {tabBtn("dictation", "Dictation")}
           {isDev && tabBtn("test-models", "Test Models")}
           <button
             onClick={onClose}
@@ -126,6 +128,12 @@ export function SettingsModal({
                 <h3 className="text-sm font-medium text-zinc-300 mb-3">Keyboard Shortcuts</h3>
                 <ShortcutsPanel />
               </div>
+            </div>
+          )}
+
+          {tab === "dictation" && (
+            <div key={`dictation-${tabVersion}`} className="flex-1 p-4 overflow-y-auto space-y-6">
+              <DictationPanel />
             </div>
           )}
 

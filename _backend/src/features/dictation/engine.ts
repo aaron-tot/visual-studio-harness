@@ -80,8 +80,9 @@ export class DictationEngine {
     }
   }
 
-  async probe(): Promise<DictationProbe> {
-    const cfg = this.readConfig();
+  async probe(enginePathOverride?: string): Promise<DictationProbe> {
+    const saved = this.readConfig();
+    const cfg = enginePathOverride ? { ...saved, enginePath: enginePathOverride } : saved;
     this.assertExecutable(cfg.enginePath);
     const result = spawnSync({
       cmd: [cfg.enginePath, ...buildServeArgs(cfg, this.sharedSecret, ["--probe"])],

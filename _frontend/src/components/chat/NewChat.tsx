@@ -21,6 +21,10 @@ import { MessageList } from "../chat/MessageList";
 import { LastMessageButton } from "../chat/LastMessageButton";
 import { ContextBar } from "../chat/ContextBar";
 import { InjectIndicator } from "../InjectIndicator";
+import { DictateButton } from "./input/DictateButton";
+import { useDictation } from "../../features/dictation/useDictation";
+import { DictationStrip } from "../../features/dictation/DictationStrip";
+import { useShortcut } from "../../hooks/useShortcut";
 import { ContextIndicator } from "../chat/input/ContextIndicator";
 import { ContextCompactionIndicator } from "./ContextCompactionIndicator";
 import { SessionPanel } from "./SessionPanel";
@@ -328,6 +332,9 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
   const compacting = useChatStore((s) => s.compacting);
   const turnActive = streaming || stopping || compacting;
   const sessionId = useChatStore((s) => s.sessionId);
+  const dictationEnabled = useConfigStore((s) => s.config.dictation.enabled);
+  const dictation = useDictation(dictationEnabled);
+  useShortcut("dictation.toggle", dictation.toggle);
   const sessionMeta = useChatStore((s) => s.sessionMeta);
   const composerResetEpoch = useChatStore((s) => s.composerResetEpoch);
   const workspaceRoot = useChatStore((s) => s.workspaceRoot);
@@ -622,6 +629,8 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
 
 
   const inputRow = (
+      <div className="flex flex-col">
+      {dictationEnabled && <DictationStrip controller={dictation} />}
       <div className="flex items-end gap-2">
       <div className="flex-1 relative">
         <InjectIndicator />
@@ -641,6 +650,8 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
       ) : (
         <button data-testid="send" type="button" disabled={!stagedChatInput.trim()} onClick={handleSubmit} className={sendButton}><Send size={14} /></button>
       )}
+      {dictationEnabled && <DictateButton controller={dictation} large={isEmptyComposer} />}
+      </div>
     </div>
   );
 

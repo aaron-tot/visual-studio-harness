@@ -6,6 +6,7 @@ const SHORTCUT_DEFAULTS: Record<string, string> = {
   "sidebar.pin": "Alt+Shift+ArrowLeft",
   "infoPanel.toggle": "Alt+ArrowRight",
   "infoPanel.pin": "Alt+Shift+ArrowRight",
+  "dictation.toggle": "Alt+Shift+D",
 };
 
 export function getShortcutKeys(id: string, overrides?: Record<string, string>): string {
@@ -59,4 +60,5 @@ export const ALL_SHORTCUT_DEFS: ShortcutDef[] = [
   { id: "sidebar.pin", label: "Toggle sidebar pinned", category: "Layout", defaultKeys: "Alt+Shift+ArrowLeft", currentKeys: "Alt+Shift+ArrowLeft" },
   { id: "infoPanel.toggle", label: "Toggle info panel open/close", category: "Layout", defaultKeys: "Alt+ArrowRight", currentKeys: "Alt+ArrowRight" },
   { id: "infoPanel.pin", label: "Toggle info panel pinned", category: "Layout", defaultKeys: "Alt+Shift+ArrowRight", currentKeys: "Alt+Shift+ArrowRight" },
+  { id: "dictation.toggle", label: "Start or stop dictation", category: "Dictation", defaultKeys: "Alt+Shift+D", currentKeys: "Alt+Shift+D" },
 ];

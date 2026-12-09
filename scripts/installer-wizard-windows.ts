@@ -18,9 +18,10 @@ import { createInterface } from "node:readline";
 
 import { PORTABLE_BINARY_BASE64 } from "./generated/embedded-portable";
 import { VEC0_SO_BASE64, VEC0_SO_FILENAME } from "./generated/embedded-vec0";
+import { backupDataDir, resolveDataDirForPlatform } from "./lib/backup";
 
 const APPDATA = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
-const INSTALL_BASE = join(APPDATA, "visual-studio-harness");
+const INSTALL_BASE = resolveDataDirForPlatform();
 const BINARY_NAME = "visual-studio-harness.exe";
 const SHORTCUT_NAME = "Visual Studio Harness.lnk";
 const DESKTOP = join(homedir(), "Desktop");
@@ -122,6 +123,21 @@ async function doInstall() {
   const isUpdate = existsSync(join(INSTALL_BASE, "config.json"));
   await mkdir(INSTALL_BASE, { recursive: true });
 
+  // Backup before replacing the binary or merging seed data.
+  if (isUpdate) {
+    process.stdout.write("  Backing up config, agents, mds and user data...\n");
+    try {
+      const backupDir = await backupDataDir({
+        dataDir: INSTALL_BASE,
+        reason: "installer-update",
+        appVersion: process.env.APP_VERSION,
+      });
+      process.stdout.write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
+    } catch (err) {
+      throw new Error(`Backup failed; aborting update: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   process.stdout.write("  Extracting...\n");
   const binaryData = Buffer.from(PORTABLE_BINARY_BASE64, "base64");
   const binaryPath = await replaceExe(binaryData);
@@ -201,6 +217,21 @@ async function doUninstall() {
     return;
   }
   process.stdout.write("  Uninstalling...\n");
+
+  if (process.env.VSH_UNINSTALL_BACKED_UP !== "1") {
+    process.stdout.write("  Backing up config, agents, mds and user data...\n");
+    try {
+      const backupDir = await backupDataDir({
+        dataDir: INSTALL_BASE,
+        reason: "uninstall",
+        destRoot: join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "vsh-backups"),
+        appVersion: process.env.APP_VERSION,
+      });
+      process.stdout.write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
+    } catch (err) {
+      throw new Error(`Backup failed; refusing to uninstall: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   await removeShortcuts();
 
   // Windows locks running executables, so if this exe is inside the install
@@ -209,7 +240,10 @@ async function doUninstall() {
     const selfData = await readFile(process.execPath);
     const selfCopy = join(tmpdir(), `vsh-uninstall-${process.pid}.exe`);
     await writeFile(selfCopy, selfData);
-    Bun.spawn([selfCopy, "--delete-path", INSTALL_BASE], { detached: true }).unref();
+    Bun.spawn([selfCopy, "--delete-path", INSTALL_BASE], {
+      detached: true,
+      env: { ...process.env, VSH_UNINSTALL_BACKED_UP: "1" },
+    }).unref();
     process.exit(0);
   }
 
@@ -220,7 +254,22 @@ async function doUninstall() {
 async function main() {
   const delIdx = process.argv.indexOf("--delete-path");
   if (delIdx >= 0 && process.argv[delIdx + 1]) {
-    await rm(process.argv[delIdx + 1], { recursive: true, force: true });
+    const target = process.argv[delIdx + 1];
+    if (process.env.VSH_UNINSTALL_BACKED_UP !== "1" && existsSync(target)) {
+      try {
+        const backupDir = await backupDataDir({
+          dataDir: target,
+          reason: "uninstall",
+          destRoot: join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "vsh-backups"),
+          appVersion: process.env.APP_VERSION,
+        });
+        process.stdout.write(`  Backup: ${backupDir}\n`);
+      } catch (err) {
+        process.stdout.write(`  Backup failed; refusing to delete ${target}: ${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(1);
+      }
+    }
+    await rm(target, { recursive: true, force: true });
     await removeShortcuts();
     await rm(process.execPath, { force: true }).catch(() => {});
     process.exit(0);

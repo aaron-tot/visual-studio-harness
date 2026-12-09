@@ -65,7 +65,11 @@ async function hashFile(path: string): Promise<{ size: number; sha256: string }>
 }
 
 async function backupDatabases(dataDir: string, destDir: string): Promise<string> {
-  const sources = [liveDbPath(dataDir), archiveDbPath(dataDir)].filter((p) => existsSync(p));
+  const sources = [
+    liveDbPath(dataDir),
+    archiveDbPath(dataDir),
+    join(dataDir, "knowledge", "knowledge.db"),
+  ].filter((p) => existsSync(p));
   if (sources.length === 0) return "skipped: no database";
 
   const totalBytes = sources.reduce((n, p) => n + statSync(p).size, 0);
@@ -175,17 +179,33 @@ export async function createDataBackup(
   }
 }
 
-/** Remove old backups, keeping the newest `keep` entries. */
-export async function pruneBackups(dataDir: string, keep = 30): Promise<string[]> {
+/**
+ * Remove old backups: keep the newest `keep` and drop entries older than
+ * `maxAgeDays`. Leftover `.tmp-<pid>` dirs are ignored (and cleaned by the
+ * failed-backup path).
+ */
+export async function pruneBackups(
+  dataDir: string,
+  keep = 30,
+  maxAgeDays = 30,
+): Promise<string[]> {
   const root = join(dataDir, "backups");
   if (!existsSync(root)) return [];
   const entries = (await readdir(root, { withFileTypes: true }))
-    .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/.test(e.name))
+    .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?$/.test(e.name))
     .map((e) => e.name)
     .sort();
-  const remove = entries.slice(0, Math.max(0, entries.length - keep));
+  const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+  const remove = new Set(entries.slice(0, Math.max(0, entries.length - keep)));
+  for (const name of entries) {
+    const [datePart, timePart] = name.split("_");
+    const [y, mo, d] = datePart.split("-").map(Number);
+    const [h, mi, s] = timePart.split("-").map(Number);
+    const at = new Date(y, mo - 1, d, h, mi, s).getTime();
+    if (Number.isFinite(at) && at < cutoff) remove.add(name);
+  }
   for (const name of remove) await rm(join(root, name), { recursive: true, force: true });
-  return remove;
+  return [...remove];
 }
 
 export async function readLastRun(dataDir: string): Promise<LastRun | null> {

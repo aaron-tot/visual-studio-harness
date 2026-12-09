@@ -106,7 +106,17 @@ export async function initConfigWatcher(
     } catch {
       onDisk = undefined;
     }
-    if (onDisk === undefined || !isDeepStrictEqual(onDisk, config)) {
+    const unknownKeys =
+      onDisk && typeof onDisk === "object" && !Array.isArray(onDisk)
+        ? Object.keys(onDisk).filter((k) => !(k in config))
+        : [];
+    if (unknownKeys.length > 0) {
+      // Zod strips unknown keys on parse. Rewriting would delete a hand-added
+      // or newer-build field permanently, so keep the raw file untouched.
+      console.warn(
+        `[config] Preserving unknown key(s) and not rewriting config.json: ${unknownKeys.join(", ")}`,
+      );
+    } else if (onDisk === undefined || !isDeepStrictEqual(onDisk, config)) {
       await saveConfig(dataDir, config);
     }
   }

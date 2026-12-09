@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConfigFile, ProviderConfig, SearchProviderConfig, SearchProviderType } from "../../../_shared/types/config";
 import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
@@ -46,6 +46,8 @@ async function preserveCorruptConfig(filePath: string, raw: string): Promise<str
   let suffix = 0;
   while (existsSync(target)) target = `${filePath}.corrupt-${stamp}-${++suffix}`;
   await writeFile(target, raw, "utf-8");
+  // config.json can contain provider API keys.
+  await chmod(target, 0o600).catch(() => {});
   return target;
 }
 
@@ -60,16 +62,19 @@ async function atomicWrite(filePath: string, content: string): Promise<void> {
   } finally {
     await fh.close();
   }
-  try {
-    await rename(tmp, filePath);
-  } catch (err) {
-    // Windows can refuse to replace an existing file. Preserve the new content
-    // as best we can rather than leaving a tmp file behind.
-    await rm(filePath, { force: true });
-    await rename(tmp, filePath).catch(async (renameErr) => {
-      await rm(tmp, { force: true });
-      throw renameErr;
-    });
+  // Retry a transient Windows/AV/editor lock. NEVER delete the live config:
+  // if the retry fails, the original stays and the tmp file is cleaned up.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await rename(tmp, filePath);
+      return;
+    } catch (err) {
+      if (attempt === 4) {
+        await rm(tmp, { force: true });
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+    }
   }
 }
 
@@ -141,4 +146,5 @@ export async function saveConfig(dataDir: string, config: ConfigFile): Promise<v
   }
 
   await atomicWrite(filePath, content);
+  await chmod(filePath, 0o600).catch(() => {});
 }

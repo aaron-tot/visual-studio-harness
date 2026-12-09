@@ -15,7 +15,7 @@ import { createInterface } from "node:readline";
 
 import { PORTABLE_BINARY_BASE64 } from "./generated/embedded-portable";
 import { VEC0_SO_BASE64, VEC0_SO_FILENAME } from "./generated/embedded-vec0";
-import { backupDataDir, resolveDataDirForPlatform } from "./lib/backup";
+import { backupDataDir, hasUserData, resolveDataDirForPlatform } from "./lib/backup";
 
 let stdin: ReadStream;
 let ttyOut: WriteStream;
@@ -148,6 +148,7 @@ async function uninstall() {
         reason: "uninstall",
         destRoot: join(homedir(), ".local", "share", "vsh-backups"),
         appVersion: process.env.APP_VERSION,
+        backupDatabases: true,
       });
       write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
     } catch (err) {
@@ -179,7 +180,7 @@ async function uninstall() {
 
 async function doInstall() {
   const installPath = INSTALL_BASE;
-  const isUpdate = existsSync(join(installPath, "config.json"));
+  const isUpdate = hasUserData(installPath);
   await mkdir(installPath, { recursive: true });
 
   // Take the backup BEFORE replacing the binary or merging any seed data.
@@ -334,6 +335,7 @@ async function main() {
           reason: "uninstall",
           destRoot: join(homedir(), ".local", "share", "vsh-backups"),
           appVersion: process.env.APP_VERSION,
+          backupDatabases: true,
         });
         write(`  Backup: ${backupDir}\n`);
       } catch (err) {

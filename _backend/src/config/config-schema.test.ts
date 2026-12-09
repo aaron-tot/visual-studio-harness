@@ -21,6 +21,11 @@ describe("legacy config compatibility (2026-12-08 incident)", () => {
     expect(parsed.dictation).toEqual(DEFAULT_DICTATION);
   });
 
+  test("a null dictation block is treated as unset, not a fatal error", () => {
+    const parsed = ConfigFileSchema.parse({ providers: [], dictation: null });
+    expect(parsed.dictation).toEqual(DEFAULT_DICTATION);
+  });
+
   test("a partial dictation block keeps supplied fields and fills the rest", () => {
     const parsed = ConfigFileSchema.parse({
       providers: [],

@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 
 import { PORTABLE_BINARY_BASE64 } from "./generated/embedded-portable";
 import { VEC0_SO_BASE64, VEC0_SO_FILENAME } from "./generated/embedded-vec0";
-import { backupDataDir, resolveDataDirForPlatform } from "./lib/backup";
+import { backupDataDir, hasUserData, resolveDataDirForPlatform } from "./lib/backup";
 
 const APPDATA = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
 const INSTALL_BASE = resolveDataDirForPlatform();
@@ -120,7 +120,7 @@ async function replaceExe(data: Buffer): Promise<string> {
 }
 
 async function doInstall() {
-  const isUpdate = existsSync(join(INSTALL_BASE, "config.json"));
+  const isUpdate = hasUserData(INSTALL_BASE);
   await mkdir(INSTALL_BASE, { recursive: true });
 
   // Backup before replacing the binary or merging seed data.
@@ -226,6 +226,7 @@ async function doUninstall() {
         reason: "uninstall",
         destRoot: join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "vsh-backups"),
         appVersion: process.env.APP_VERSION,
+        backupDatabases: true,
       });
       process.stdout.write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
     } catch (err) {
@@ -262,6 +263,7 @@ async function main() {
           reason: "uninstall",
           destRoot: join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "vsh-backups"),
           appVersion: process.env.APP_VERSION,
+          backupDatabases: true,
         });
         process.stdout.write(`  Backup: ${backupDir}\n`);
       } catch (err) {

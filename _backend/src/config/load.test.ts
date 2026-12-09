@@ -7,6 +7,25 @@ import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 import { initConfigWatcher } from "./load";
 
 describe("initConfigWatcher safety (2026-12-08 incident)", () => {
+  test("does not rewrite a config with unknown keys (would delete them)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vsh-config-unknown-"));
+    const raw = JSON.stringify(
+      {
+        providers: [],
+        dictation: DEFAULT_DICTATION,
+        myCustomNote: "keep me",
+      },
+      null,
+      2,
+    ) + "\n";
+    await writeFile(join(dir, "config.json"), raw);
+
+    const watcher = await initConfigWatcher(dir, () => {});
+    watcher.unsubscribe();
+
+    expect(readFileSync(join(dir, "config.json"), "utf8")).toBe(raw);
+  });
+
   test("does not rewrite an already-migrated config on the next boot", async () => {
     const dir = await mkdtemp(join(tmpdir(), "vsh-config-boot-"));
     await writeFile(

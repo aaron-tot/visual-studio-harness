@@ -4,10 +4,11 @@
  * Kept dependency-light so it can be bundled into the standalone installer
  * binaries. The include list is shared with the backend so the two never drift.
  */
-import { existsSync, statSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, statfsSync, statSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   ALWAYS_BACKUP_DIRS,
   ALWAYS_BACKUP_FILES,
@@ -21,9 +22,14 @@ export interface BackupDataDirOptions {
   appVersion?: string;
   /** Override backup root (uninstall writes outside the install dir). */
   destRoot?: string;
+  /** Include VACUUM INTO copies of the session/knowledge DBs (uninstall). */
+  backupDatabases?: boolean;
 }
 
 const APP_NAME = "visual-studio-harness";
+const ONE_GIB = 1024 ** 3;
+const DEFAULT_KEEP = 30;
+const DEFAULT_MAX_AGE_DAYS = 30;
 
 /**
  * Resolve the production data dir exactly like `_backend/src/paths.ts`.
@@ -44,6 +50,24 @@ export function resolveDataDirForPlatform(
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), APP_NAME);
 }
 
+/** True when the folder holds any user data worth preserving (config may be missing). */
+export function hasUserData(dataDir: string): boolean {
+  return [
+    "config.json",
+    "agents",
+    "mds",
+    "mds_v1_backup",
+    "tools",
+    "notes",
+    "research",
+    "designs",
+    "audits",
+    "globalPerms.json",
+    "context-config.json",
+    "visual-studio-harness.db",
+  ].some((rel) => existsSync(join(dataDir, rel)));
+}
+
 async function walkFiles(root: string, current = root): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(current, { withFileTypes: true })) {
@@ -61,6 +85,68 @@ async function chmodPrivateFiles(dir: string): Promise<void> {
   if (!existsSync(oauth)) return;
   await chmod(oauth, 0o700).catch(() => {});
   for (const file of await walkFiles(oauth)) await chmod(file, 0o600).catch(() => {});
+}
+
+async function backupDatabasesToDir(dataDir: string, destDir: string): Promise<string> {
+  const sources = [
+    { src: join(dataDir, "visual-studio-harness.db"), name: "visual-studio-harness.db" },
+    { src: join(dataDir, "visual-studio-harness.archive.db"), name: "visual-studio-harness.archive.db" },
+    { src: join(dataDir, "knowledge", "knowledge.db"), name: "knowledge.db" },
+  ].filter((s) => existsSync(s.src));
+  if (sources.length === 0) return "skipped: no database";
+
+  const totalBytes = sources.reduce((n, s) => n + statSync(s.src).size, 0);
+  const fs = statfsSync(dirname(sources[0].src));
+  const free = Number(fs.bavail) * Number(fs.bsize);
+  const required = totalBytes * 2 + ONE_GIB;
+  if (free < required) {
+    return `skipped: insufficient space (need ${required} bytes, have ${free})`;
+  }
+
+  await mkdir(destDir, { recursive: true });
+  const failures: string[] = [];
+  let copied = 0;
+  for (const source of sources) {
+    const target = join(destDir, source.name);
+    try {
+      const db = new Database(source.src);
+      try {
+        db.run(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+      } finally {
+        db.close();
+      }
+      copied++;
+    } catch (err) {
+      failures.push(`${source.src}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (failures.length > 0 && copied === 0) return `skipped: ${failures.join("; ")}`;
+  if (failures.length > 0) return `copied (${copied}, failed ${failures.length})`;
+  return "copied";
+}
+
+/** Remove old timestamped backups. Keeps newest `keep` and drops entries older than `maxAgeDays`. */
+export async function pruneBackupRoot(
+  root: string,
+  keep = DEFAULT_KEEP,
+  maxAgeDays = DEFAULT_MAX_AGE_DAYS,
+): Promise<string[]> {
+  if (!existsSync(root)) return [];
+  const entries = (await readdir(root, { withFileTypes: true }))
+    .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?$/.test(e.name))
+    .map((e) => e.name)
+    .sort();
+  const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+  const remove = new Set(entries.slice(0, Math.max(0, entries.length - keep)));
+  for (const name of entries) {
+    const [datePart, timePart] = name.split("_");
+    const [y, mo, d] = datePart.split("-").map(Number);
+    const [h, mi, s] = timePart.split("-").map(Number);
+    const at = new Date(y, mo - 1, d, h, mi, s).getTime();
+    if (Number.isFinite(at) && at < cutoff) remove.add(name);
+  }
+  for (const name of remove) await rm(join(root, name), { recursive: true, force: true });
+  return [...remove];
 }
 
 /** Back up config, agents, mds and the rest of the non-regenerable data. */
@@ -86,6 +172,10 @@ export async function backupDataDir(opts: BackupDataDirOptions): Promise<string>
       if (existsSync(src)) await cp(src, join(tmp, rel), { recursive: true, preserveTimestamps: true });
     }
 
+    const dbStatus = opts.backupDatabases
+      ? await backupDatabasesToDir(opts.dataDir, join(tmp, "db"))
+      : "skipped: disabled";
+
     const files = (await walkFiles(tmp)).map((file) => ({
       path: relative(tmp, file).split(sep).join("/"),
       size: statSync(file).size,
@@ -96,13 +186,14 @@ export async function backupDataDir(opts: BackupDataDirOptions): Promise<string>
       reason: opts.reason,
       appVersion: opts.appVersion,
       files,
-      db: "skipped: installer (first-launch backup copies DBs)",
+      db: dbStatus,
     };
     await writeFile(join(tmp, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf-8");
 
     await chmod(tmp, 0o700).catch(() => {});
     await chmodPrivateFiles(tmp);
     await rename(tmp, dir);
+    await pruneBackupRoot(destRoot).catch(() => {});
     return dir;
   } catch (err) {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});

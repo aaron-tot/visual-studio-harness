@@ -199,8 +199,9 @@ export const ConfigFileSchema = z.object({
    * was caused by exactly that.
    */
   dictation: DictationConfigSchema.partial()
+    .nullable()
     .default({})
-    .transform((v) => ({ ...DEFAULT_DICTATION, ...v })),
+    .transform((v) => ({ ...DEFAULT_DICTATION, ...(v ?? {}) })),
   /** @deprecated Search providers now live in each tool's `<name>.json` (`ToolConfig.searchProviders`). Kept so existing configs still load. */
   searchProviders: z.array(SearchProviderConfigSchema).default([]),
   updatesRepo: z.object({ owner: z.string(), name: z.string() }).optional(),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,5 +54,28 @@ describe("restoreBackup", () => {
     await writeFile(join(dataDir, "config.json"), '{"providers":[]}\n');
     await restoreBackup({ backupDir, dataDir, dryRun: true });
     expect(await readFile(join(dataDir, "config.json"), "utf8")).toBe('{"providers":[]}\n');
+  });
+
+  test("restores databases with --with-db --force and reports skipping without them", async () => {
+    const { dataDir, backupDir } = await fixture();
+    const live = new Database(join(dataDir, "visual-studio-harness.db"));
+    live.run("CREATE TABLE sessions (id TEXT)");
+    live.run("INSERT INTO sessions VALUES ('kept')");
+    live.close();
+    const dbBackup = await backupDataDir({ dataDir, reason: "installer-update", backupDatabases: true });
+
+    const changed = new Database(join(dataDir, "visual-studio-harness.db"));
+    changed.run("DELETE FROM sessions");
+    changed.close();
+
+    const skipped = await restoreBackup({ backupDir: dbBackup, dataDir });
+    expect(skipped.dbSkipped).toContain("--with-db");
+    expect((await readFile(join(dataDir, "config.json"), "utf8")).length).toBeGreaterThan(0);
+
+    const restored = await restoreBackup({ backupDir: dbBackup, dataDir, withDb: true, force: true });
+    expect(restored.dbRestored).toContain("visual-studio-harness.db");
+    const check = new Database(join(dataDir, "visual-studio-harness.db"));
+    expect((check.query("SELECT id FROM sessions").get() as { id: string }).id).toBe("kept");
+    check.close();
   });
 });

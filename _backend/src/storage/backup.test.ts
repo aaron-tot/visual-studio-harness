@@ -75,11 +75,19 @@ describe("createDataBackup", () => {
     db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, value TEXT)");
     db.run("INSERT INTO t (value) VALUES ('kept')");
     db.close();
+    await mkdir(join(dataDir, "knowledge"), { recursive: true });
+    const knowledge = new Database(join(dataDir, "knowledge", "knowledge.db"));
+    knowledge.run("CREATE TABLE docs (id TEXT)");
+    knowledge.run("INSERT INTO docs VALUES ('doc')");
+    knowledge.close();
 
     const { dir, manifest } = await createDataBackup({ dataDir, reason: "manual", backupDatabases: true });
     const copied = new Database(join(dir, "db", "visual-studio-harness.db"));
     const row = copied.query("SELECT value FROM t").get() as { value: string };
     copied.close();
+    const copiedKnowledge = new Database(join(dir, "db", "knowledge.db"));
+    expect((copiedKnowledge.query("SELECT id FROM docs").get() as { id: string }).id).toBe("doc");
+    copiedKnowledge.close();
 
     expect(row.value).toBe("kept");
     expect(manifest.db).toBe("copied");
@@ -100,7 +108,7 @@ describe("pruneBackups", () => {
       mkdirSync(join(root, name), { recursive: true });
     }
 
-    const removed = await pruneBackups(dataDir, 2);
+    const removed = await pruneBackups(dataDir, 2, 3650);
     expect(removed.length).toBe(3);
     expect(await backupDirs(dataDir)).toEqual([
       "2026-01-04_00-00-00",

@@ -36,6 +36,7 @@ export const ALWAYS_BACKUP_FILES = [
 export const ALWAYS_BACKUP_DIRS = [
   "agents",
   "mds",
+  "mds_v1_backup",
   "tools",
   "knowledge",
   "notes",

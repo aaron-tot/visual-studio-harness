@@ -1,27 +1,56 @@
 /**
  * Build the installer binary by embedding the portable app as base64.
  *
- * Usage:
- *   bun run scripts/build-installer.ts --target=bun-linux-x64-modern [--seed='{"mcps":[],"providers":[],"agents":[],"mds":[]}']
- *   bun run scripts/build-installer.ts --target=bun-windows-x64-modern [--seed='...']
+ * Driven by scripts/build-prod.ts --type=installer (`bun run build:installer`),
+ * which allocates the stamped build version and passes it in:
+ *
+ *   bun run scripts/build-installer.ts --target=bun-linux-x64-modern --version=0.0.44.1-alpha [--seed='...']
+ *   bun run scripts/build-installer.ts --target=bun-windows-x64-modern --version=0.0.44.1-alpha [--seed='...']
+ *
+ * --version is required: the portable binary is looked up under the same stamped
+ * version, so it must match the one the parent build produced. There is no
+ * fallback to the base version — a mismatch would silently overwrite an
+ * existing installer.
  *
  * The installer wizard entry is chosen by target: scripts/installer-wizard.ts
  * for POSIX (linux/darwin) targets, scripts/installer-wizard-windows.ts for
  * bun-windows-* targets. They are separate, platform-specific installers.
  *
- * Output: data/package/VSH_v{version}-{target-short}-installer
+ * Output: data/package/VSH_v{stamped-version}-{target-short}-installer
  */
 
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { VERSION } from "../_shared/version";
+import { resolvePackageDir } from "./lib/build-version";
+import { exeSuffixForTarget, vec0LibForTarget } from "./lib/build-target";
 
 const ROOT = join(import.meta.dir, "..");
 const PROJECT = join(ROOT, "..");
-const PACKAGE_DIR = join(PROJECT, "data", "package");
+const PACKAGE_DIR = resolvePackageDir(ROOT);
 const GENERATED_DIR = join(ROOT, "scripts", "generated");
 const DEV_DATA_DIR = join(PROJECT, "data", "dev");
+
+const VERSION_FLAG = "--version=";
+
+/**
+ * Read the stamped build version handed down by scripts/build-prod.ts. Fails
+ * loudly instead of falling back to the base version: the portable binary on
+ * disk is named after the stamped version, so a fallback would either miss it
+ * or collide with an existing installer.
+ */
+function requireStampedVersion(): string {
+  const flag = process.argv.find((a) => a.startsWith(VERSION_FLAG));
+  const value = flag ? flag.slice(VERSION_FLAG.length) : "";
+  if (!value) {
+    throw new Error(
+      `Missing ${VERSION_FLAG}<version>. Build installers through ` +
+        "`bun run build:installer` (scripts/build-prod.ts --type=installer) so the " +
+        "portable binary and the installer carry the same stamped version.",
+    );
+  }
+  return value;
+}
 
 const targetFlag = process.argv.find(a => a.startsWith("--target="));
 const target = targetFlag ? targetFlag.split("=")[1] : "bun";
@@ -29,55 +58,7 @@ const seedFlag = process.argv.find(a => a.startsWith("--seed="));
 const seedArg = seedFlag ? seedFlag.split("=")[1] : "{}";
 const targetShort = target === "bun" ? "" : target.replace(/^bun-/, "") + "-";
 
-/**
- * Bun appends the executable extension automatically when compiling for a
- * foreign target (e.g. `.exe` for `bun-windows-*`), so the portable binary the
- * installer wraps is named `VSH_v{ver}-windows-x64-modern-.exe`, not the
- * extensionless name previously assumed (which made Windows installer builds
- * fail with "Portable binary not found").
- */
-function exeSuffixForTarget(t: string): string {
-  return t.startsWith("bun-windows") ? ".exe" : "";
-}
-
-/**
- * Map a bun target triple to the sqlite-vec platform package that provides the
- * native vector-search extension. Platform packages install as siblings of the
- * resolved `sqlite-vec` package: linux → vec0.so, windows → vec0.dll,
- * darwin → vec0.dylib. Returns null when the platform package isn't installed.
- */
-function vec0LibForTarget(
-  vecRoot: string,
-  t: string,
-): { filename: string; path: string; platform: string } | null {
-  const arch = t.includes("arm64") ? "arm64" : "x64";
-  let platform: string;
-  let filename: string;
-  if (t.startsWith("bun-windows")) {
-    platform = `windows-${arch}`;
-    filename = "vec0.dll";
-  } else if (t.startsWith("bun-darwin")) {
-    platform = `darwin-${arch}`;
-    filename = "vec0.dylib";
-  } else {
-    platform = `linux-${arch}`;
-    filename = "vec0.so";
-  }
-  const libPath = join(vecRoot, `sqlite-vec-${platform}`, filename);
-  if (existsSync(libPath)) return { filename, path: libPath, platform };
-
-  // Fall back to a vendored copy so cross-compiles (notably Linux→Windows) work
-  // even when the foreign-platform package isn't materialized by `bun install`
-  // (e.g. vendor/sqlite-vec-windows-x64/vec0.dll for bun-windows-x64 targets).
-  const vendored = join(ROOT, "vendor", `sqlite-vec-${platform}`, filename);
-  if (existsSync(vendored)) return { filename, path: vendored, platform };
-
-  return null;
-}
-
 const exeSuffix = exeSuffixForTarget(target);
-const portableName = `VSH_v${VERSION}-${targetShort}`;
-const portablePath = join(PACKAGE_DIR, portableName + exeSuffix);
 
 async function generateSeededData(): Promise<string> {
   let seed: any = {};
@@ -179,8 +160,15 @@ export const SEEDED_DATA = {
 }
 
 async function main() {
+  const buildVersion = requireStampedVersion();
+  const portableName = `VSH_v${buildVersion}-${targetShort}`;
+  const portablePath = join(PACKAGE_DIR, portableName + exeSuffix);
+
   if (!existsSync(portablePath)) {
-    throw new Error(`Portable binary not found at ${portablePath}. Build portable first.`);
+    throw new Error(
+      `Portable binary not found at ${portablePath}. ` +
+        "Build it for the same stamped version first (bun run build:installer).",
+    );
   }
 
   console.log(`Reading portable binary: ${portablePath}`);
@@ -205,7 +193,7 @@ export const PORTABLE_SIZE = ${portableBuf.length};
   // Linux vec0.so that the host happens to have installed.
   const vecPkg = Bun.resolveSync("sqlite-vec/package.json", join(ROOT, "_backend", "src"));
   const vecRoot = join(dirname(vecPkg), "..");
-  const vec0Lib = vec0LibForTarget(vecRoot, target);
+  const vec0Lib = vec0LibForTarget(ROOT, vecRoot, target);
   let vec0Embed = "";
   let vec0Filename = "vec0.so";
   if (vec0Lib) {
@@ -243,7 +231,7 @@ export const VEC0_SO_FILENAME = ${JSON.stringify(vec0Filename)};
     await generateSeededData();
   }
 
-  const installerName = `VSH_v${VERSION}-${targetShort}installer`;
+  const installerName = `VSH_v${buildVersion}-${targetShort}installer`;
   const installerPath = join(PACKAGE_DIR, installerName + exeSuffix);
 
   if (existsSync(installerPath)) {
@@ -267,6 +255,10 @@ export const VEC0_SO_FILENAME = ${JSON.stringify(vec0Filename)};
       installerPath,
       "--target",
       target,
+      "--define",
+      `process.env.APP_VERSION="${buildVersion}"`,
+      "--define",
+      `process.env.BUILD_TIMESTAMP="${new Date().toISOString()}"`,
     ],
     {
       cwd: ROOT,

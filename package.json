@@ -16,7 +16,8 @@
     "build:linux": "bun run scripts/build-prod.ts --target=bun-linux-x64-modern",
     "build:win": "bun run scripts/build-prod.ts --target=bun-windows-x64-modern",
     "typecheck": "tsc --build",
-    "build:all": "DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-linux-x64-modern && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-linux-arm64 && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-windows-x64-modern && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-windows-arm64"
+    "build:all": "DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-linux-x64-modern && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-linux-arm64 && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-windows-x64-modern && DATA_DIR=../data/prod PACKAGE_DIR=../data/package bun run scripts/build-prod.ts --target=bun-windows-arm64",
+    "restore": "bun run scripts/restore-backup.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

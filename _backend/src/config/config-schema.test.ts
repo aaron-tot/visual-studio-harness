@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConfigFile } from "../../../_shared/types";
 import { getAgentSettings } from "../features/agents/runtime-settings";
-import { loadConfig } from "../storage/config";
+import { loadConfig, saveConfig } from "../storage/config";
 import { ConfigFileSchema } from "./schema";
+import { migrateConfig } from "./migrate";
 import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 
 const LEGACY_FIXTURE = readFileSync(
@@ -36,6 +37,17 @@ describe("legacy config compatibility (2026-12-08 incident)", () => {
     const cfg = await loadConfig(dir);
     expect(cfg.providers.map((p) => p.displayName)).toEqual(["Test"]);
     expect(cfg.dictation).toEqual(DEFAULT_DICTATION);
+  });
+
+  test("legacy config survives load → migrate → save → load", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vsh-legacy-roundtrip-"));
+    await writeFile(join(dir, "config.json"), LEGACY_FIXTURE);
+    const first = migrateConfig(await loadConfig(dir));
+    await saveConfig(dir, first);
+    const second = await loadConfig(dir);
+    expect(second.providers.map((p) => p.displayName)).toEqual(["Test"]);
+    expect(second.dictation).toEqual(DEFAULT_DICTATION);
+    expect(second.agents?.Legacy?.color).toBe("#ff00ff");
   });
 });
 

@@ -124,6 +124,20 @@ bun run dev
 
 ---
 
+## Data Safety & Backups
+
+The installer and the app treat the runtime data directory as user data, not install data.
+
+- **Before an update**, the installer writes `<data-dir>/backups/<YYYY-MM-DD_HH-MM-SS>/` **before** replacing the binary or merging seed data.
+- **Before the first mutation after a binary/version change**, the app writes the same timestamped backup (covers manual binary swaps and auto-updates).
+- **Before uninstall**, a copy is written outside the install directory (Linux: `~/.local/share/vsh-backups/`, Windows: `%LOCALAPPDATA%\vsh-backups\`) so `rm -rf` cannot delete it.
+- Backups include `config.json`, `agents/`, `mds/`, `tools/`, permissions, context config, notes/research/designs/audits, session data, OAuth credentials, and a `manifest.json`. Regenerable data (logs, PTY runtime, pricing caches, the binary) is excluded. SQLite DB copies use `VACUUM INTO` when space allows.
+- Restore with `bun run restore <backupDir>` (add `--dry-run` to inspect first). Restore validates the backup config and takes a pre-restore backup before writing.
+
+Config loading is fail-closed: a `config.json` that fails JSON/schema validation is preserved as `config.json.corrupt-<timestamp>` and startup refuses to continue with defaults. New config fields must ship with a schema default or an explicit migration; they are never added as bare-required fields. See `AGENTS.md` → **CONFIG SAFETY — NON-NEGOTIABLE**.
+
+---
+
 ## Philosophy
 
 | Principle | Meaning |

@@ -26,6 +26,22 @@ Key rules:
 - MODE env var: dev or prod
 - Prod is one executable with embedded frontend; data dir is next to the binary
 
+## CONFIG SAFETY — NON-NEGOTIABLE (read before touching config/schema/installer)
+
+**Incident: 2026-12-08 production config loss.** A feature patch (vox/dictation) made `dictation` a bare-required field in `ConfigFileSchema`. The existing production config predated the field, so `loadConfig()` threw, its `catch` returned a 2-field fallback, and `initConfigWatcher()` immediately called `saveConfig()` — silently overwriting the real config with the fallback. Only `config.json` was destroyed; all `mds/**`, `agents/*.json`, `tools/**`, notes/research/designs/audits, sessions and DBs survived. The exact pre-wipe file was not recoverable from btrfs (old metadata blocks reused); it was reconstructed from the newest prod backup, live agent files, DB prompt/history snapshots, logs, and the captured MCP/dictation blocks.
+
+**DO NOT REPEAT THIS MISTAKE. This is a zero-tolerance rule.**
+
+- NEVER add a bare-required config field. Every new field MUST ship with a schema default or an explicit `migrateConfig()` backfill, plus a test that loads a legacy fixture without that field.
+- NEVER persist a fallback over a config that failed JSON/schema validation. Preserve the raw bytes as `config.json.corrupt-<timestamp>`, log loudly, and fail closed. A bad config must never be replaced with defaults.
+- NEVER save `config.json` unconditionally on boot. Save only when migration actually changed the value; make saves atomic (temp + rename) and keep `config.json.prev`.
+- ALWAYS back up before an installer update, an uninstall, or the first launch after a version/commit change: `<dataDir>/backups/<YYYY-MM-DD_HH-MM-SS>/` must contain `config.json`, `agents/`, `mds/`, `tools/`, `globalPerms.json`, `context-config.json`, notes/research/designs/audits, `session/`, `oauth/`, and a `manifest.json` (plus SQLite `VACUUM INTO` copies when space allows). Back up before seed merges too — seed data can overwrite colliding `mds/` files.
+- NEVER allow a destructive update/uninstall to proceed after a failed backup without an explicit user override. For uninstall, write the backup outside the install dir so `rm -rf` cannot delete it.
+- If you touch config loading, schema evolution, migrations, installer update/uninstall, or backups, read and follow:
+  `../personalFiles/plans/2026-12-08-config-loss-prevention-and-backups.md`
+
+The safety guards are specified in that plan (Tasks 1–9). Do not claim this class of bug is fixed until those tasks are implemented and their tests pass.
+
 Tools (V1):
 - Native tools via AI SDK multi-step (plan: docs/superpowers/plans/2026-07-11-native-tools-implementation.md)
 - Builtins: read, write, edit, apply_patch, grep, glob, bash, todowrite, todoread, skill, find_symbol, read_symbol, task

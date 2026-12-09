@@ -26,6 +26,21 @@ export function hasEmbeddedFrontend(): boolean {
   return Object.keys(FRONTEND_ASSETS).length > 0;
 }
 
+/**
+ * Entry documents and the service worker must never be reused from cache: a new
+ * binary ships a new hashed bundle, and a cached index.html (or a stale
+ * precache list) hides every UI change behind an old page. Hashed assets are
+ * still cacheable — their names change when their content does.
+ */
+const NO_STORE_PATHS = new Set(["/index.html", "/sw.js", "/registerSW.js", "/manifest.webmanifest"]);
+
+function cacheHeaders(path: string): Record<string, string> {
+  if (NO_STORE_PATHS.has(path)) {
+    return { "Cache-Control": "no-store, must-revalidate" };
+  }
+  return { "Cache-Control": "public, max-age=31536000, immutable" };
+}
+
 export function registerEmbeddedFrontend(app: FastifyInstance): void {
   app.setNotFoundHandler((req, reply) => {
     // Let API/WS 404s stay as 404
@@ -37,13 +52,13 @@ export function registerEmbeddedFrontend(app: FastifyInstance): void {
     const exact = decode(path);
     if (exact) {
       const mime = FRONTEND_ASSETS[path]!.mime;
-      return reply.type(mime).send(exact);
+      return reply.headers(cacheHeaders(path)).type(mime).send(exact);
     }
 
     // SPA fallback
     const index = decode("/index.html");
     if (index) {
-      return reply.type("text/html").send(index);
+      return reply.headers(cacheHeaders("/index.html")).type("text/html").send(index);
     }
 
     return reply.code(404).send("Frontend not embedded. Run bun run prod to build.");

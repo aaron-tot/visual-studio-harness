@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 
 import { PORTABLE_BINARY_BASE64 } from "./generated/embedded-portable";
 import { VEC0_SO_BASE64, VEC0_SO_FILENAME } from "./generated/embedded-vec0";
+import { backupDataDir, resolveDataDirForPlatform } from "./lib/backup";
 
 let stdin: ReadStream;
 let ttyOut: WriteStream;
@@ -121,7 +122,7 @@ async function pauseOnExit() {
   } catch {}
 }
 
-const INSTALL_BASE = join(homedir(), ".config", "visual-studio-harness");
+const INSTALL_BASE = resolveDataDirForPlatform();
 
 async function alreadyInstalled(): Promise<boolean> {
   return existsSync(INSTALL_BASE);
@@ -137,13 +138,33 @@ async function uninstall() {
 
   write("  Uninstalling...\n");
 
+  // Uninstall deletes the entire install dir, including any backups inside it.
+  // Write a copy outside first so nothing the user needs can be lost.
+  if (process.env.VSH_UNINSTALL_BACKED_UP !== "1") {
+    write("  Backing up config, agents, mds and user data...\n");
+    try {
+      const backupDir = await backupDataDir({
+        dataDir: installedPath,
+        reason: "uninstall",
+        destRoot: join(homedir(), ".local", "share", "vsh-backups"),
+        appVersion: process.env.APP_VERSION,
+      });
+      write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
+    } catch (err) {
+      throw new Error(`Backup failed; refusing to uninstall: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   // If we're inside the folder we're deleting, copy to /tmp first
   if (process.execPath.startsWith(installedPath)) {
     const selfCopy = join("/tmp", `vsh-uninstall-${process.pid}`);
     const selfData = await import("node:fs/promises").then((m) => m.readFile(process.execPath));
     await writeFile(selfCopy, selfData);
     await Bun.$`chmod +x ${selfCopy}`;
-    Bun.spawn([selfCopy, "--delete-path", installedPath], { detached: true }).unref();
+    Bun.spawn([selfCopy, "--delete-path", installedPath], {
+      detached: true,
+      env: { ...process.env, VSH_UNINSTALL_BACKED_UP: "1" },
+    }).unref();
     process.exit(0);
   }
 
@@ -160,6 +181,22 @@ async function doInstall() {
   const installPath = INSTALL_BASE;
   const isUpdate = existsSync(join(installPath, "config.json"));
   await mkdir(installPath, { recursive: true });
+
+  // Take the backup BEFORE replacing the binary or merging any seed data.
+  // A failed backup aborts the update; nothing has been changed yet.
+  if (isUpdate) {
+    write("  Backing up config, agents, mds and user data...\n");
+    try {
+      const backupDir = await backupDataDir({
+        dataDir: installPath,
+        reason: "installer-update",
+        appVersion: process.env.APP_VERSION,
+      });
+      write(`  \x1B[32m✓\x1B[0m Backup: ${backupDir}\n`);
+    } catch (err) {
+      throw new Error(`Backup failed; aborting update: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   write("  Extracting...\n");
   const binaryData = Buffer.from(PORTABLE_BINARY_BASE64, "base64");
@@ -290,6 +327,20 @@ async function main() {
   const deleteIdx = process.argv.indexOf("--delete-path");
   if (deleteIdx >= 0 && process.argv[deleteIdx + 1]) {
     const target = process.argv[deleteIdx + 1];
+    if (process.env.VSH_UNINSTALL_BACKED_UP !== "1" && existsSync(target)) {
+      try {
+        const backupDir = await backupDataDir({
+          dataDir: target,
+          reason: "uninstall",
+          destRoot: join(homedir(), ".local", "share", "vsh-backups"),
+          appVersion: process.env.APP_VERSION,
+        });
+        write(`  Backup: ${backupDir}\n`);
+      } catch (err) {
+        write(`  Backup failed; refusing to delete ${target}: ${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(1);
+      }
+    }
     await rm(target, { recursive: true, force: true });
     // Also clean up the desktop shortcuts
     const desktopFile = join(homedir(), ".local", "share", "applications", "visual-studio-harness.desktop");

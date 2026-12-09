@@ -48,17 +48,6 @@ export const ALWAYS_BACKUP_DIRS = [
   "oauth",
 ] as const;
 
-/** Never copy these: regenerable, huge, or would recurse into backups. */
-export const NEVER_BACKUP = [
-  "backups",
-  "logs",
-  "pty-runtime",
-  "pricing-catalog.json",
-  "pricing-cache.json",
-  "vec0.so",
-  "data",
-] as const;
-
 export function backupTimestamp(date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return (

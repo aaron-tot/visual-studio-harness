@@ -178,6 +178,7 @@ export const SearchProviderConfigSchema = z.object({
   rateLimit: z.object({ rpm: z.number().int().positive().optional(), rpd: z.number().int().positive().optional() }).optional(),
   tags: z.array(z.string()).default([]),
   customMcpUrl: z.string().optional(),
+  description: z.string().optional(),
 });
 
 /** models.dev pricing integration (single toggle + TTL throttle). */

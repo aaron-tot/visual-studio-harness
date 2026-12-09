@@ -1,0 +1,41 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
+import { initConfigWatcher } from "./load";
+
+describe("initConfigWatcher safety (2026-12-08 incident)", () => {
+  test("does not rewrite an already-migrated config on the next boot", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vsh-config-boot-"));
+    await writeFile(
+      join(dir, "config.json"),
+      JSON.stringify({
+        providers: [
+          {
+            displayName: "Keep Me",
+            baseUrl: "http://localhost:1/test",
+            models: [{ displayName: "m", modelName: "m" }],
+          },
+        ],
+        dictation: DEFAULT_DICTATION,
+      }),
+    );
+
+    const first = await initConfigWatcher(dir, () => {});
+    first.unsubscribe();
+
+    const configPath = join(dir, "config.json");
+    const settled = await readFile(configPath, "utf8");
+    expect(JSON.parse(settled).providers[0].displayName).toBe("Keep Me");
+    const mtimeBefore = statSync(configPath).mtimeMs;
+    await Bun.sleep(30);
+
+    const second = await initConfigWatcher(dir, () => {});
+    second.unsubscribe();
+
+    expect(readFileSync(configPath, "utf8")).toBe(settled);
+    expect(statSync(configPath).mtimeMs).toBe(mtimeBefore);
+  });
+});

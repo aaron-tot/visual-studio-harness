@@ -1,5 +1,6 @@
 import { watch, existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { ConfigFile } from "../../../_shared/types";
 import { PRECONFIGURED_PROVIDERS } from "../../../_shared/provider-registry";
@@ -35,7 +36,9 @@ export async function initConfigWatcher(
   // Empty placeholder only — session data lives in visual-studio-harness.db, not under here.
   await mkdir(join(dataDir, "sessions"), { recursive: true });
 
-  // Create default config file if it doesn't exist
+  // Create default config file only when it truly does not exist. A file that
+  // exists but is invalid must never be replaced with defaults.
+  let config: ConfigFile;
   if (!existsSync(configPath)) {
     const defaultConfig: ConfigFile = {
       dictation: DEFAULT_DICTATION,
@@ -88,12 +91,25 @@ export async function initConfigWatcher(
       },
     };
     await saveConfig(dataDir, defaultConfig);
+    config = migrateConfig(defaultConfig);
+  } else {
+    // loadConfig preserves invalid files and throws. Do not catch that here:
+    // starting with defaults is how the production config was destroyed.
+    const raw = await readFile(configPath, "utf-8");
+    config = migrateConfig(await loadConfig(dataDir));
+
+    // Persist only when migration actually changed the document. The old code
+    // saved on every boot, which made a transient bad parse destructive.
+    let onDisk: unknown;
+    try {
+      onDisk = JSON.parse(raw);
+    } catch {
+      onDisk = undefined;
+    }
+    if (onDisk === undefined || !isDeepStrictEqual(onDisk, config)) {
+      await saveConfig(dataDir, config);
+    }
   }
-
-  let config = migrateConfig(await loadConfig(dataDir));
-
-  // Persist migrated config (e.g. searchProviders defaults) back to disk
-  await saveConfig(dataDir, config);
 
   // Initialize search provider registry
   if (config.searchProviders) {
@@ -133,8 +149,10 @@ export async function initConfigWatcher(
         registry.setAll(config.searchProviders);
       }
       onChange(config);
-    } catch {
-      // Keep last valid config on parse error
+    } catch (err) {
+      // Keep the last valid config in memory. loadConfig has already preserved
+      // the invalid file; never write over it.
+      console.error("[config] Reload rejected invalid config; keeping last good config:", err);
     }
   };
 

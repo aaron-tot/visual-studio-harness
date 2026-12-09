@@ -50,6 +50,7 @@ import { loadLiveToolDefs } from "./features/tools";
 import { seedBuiltinToolFolders } from "./features/tools/folder-seed";
 import { migrateLegacyCustomTools } from "./features/custom-tools/store";
 import { migrateToSqlite } from "./storage/migrate";
+import { maybeBackupOnVersionChange } from "./storage/backup";
 import { abortOrphanedStreamingTurns } from "./features/chat/db-trace";
 import { migrateArchivedSessions } from "./features/sessions/archive";
 import { startResourceLogger } from "./features/diagnostics/resource-logger";
@@ -182,6 +183,25 @@ const LOG_REQUESTS = false;
  */
 async function main() {
   await initLogging().catch(() => {});
+
+  // Safety: back up the data dir before the first mutation after a binary or
+  // version change. This covers manual binary swaps and auto-updates that do
+  // not run the installer. Failing to back up aborts startup (fail closed).
+  try {
+    const backup = await maybeBackupOnVersionChange({
+      dataDir: DATA_DIR,
+      appVersion: process.env.APP_VERSION,
+      buildCommit: process.env.VSH_BUILD_COMMIT,
+      buildTimestamp: process.env.BUILD_TIMESTAMP,
+      backupDatabases: true,
+    });
+    if (backup.backedUp) {
+      console.log(`[backup] First launch after version change — data backed up to ${backup.dir}`);
+    }
+  } catch (err) {
+    console.error("[backup] Refusing to start without a pre-update backup:", err);
+    throw err;
+  }
 
   // Resource diagnostics (CPU/mem/heap/event-loop/disk/DB/GPU) → {DATA_DIR}/logs.
   // Both dev and prod; disable with VSH_DIAGNOSTICS=0. Guarded so it can never

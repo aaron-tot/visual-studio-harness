@@ -40,7 +40,7 @@ Key rules:
 - If you touch config loading, schema evolution, migrations, installer update/uninstall, or backups, read and follow:
   `../personalFiles/plans/2026-12-08-config-loss-prevention-and-backups.md`
 
-The safety guards are specified in that plan (Tasks 1–9). Do not claim this class of bug is fixed until those tasks are implemented and their tests pass.
+The safety guards are implemented (2026-12-08, commits `b179741..12b9ca1`) with regression tests for legacy/missing `dictation`, invalid-config startup abort, unknown-key preservation, atomic saves, and backup/restore. Keep the tests green; do not weaken these guards.
 
 Tools (V1):
 - Native tools via AI SDK multi-step (plan: docs/superpowers/plans/2026-07-11-native-tools-implementation.md)

@@ -1,4 +1,5 @@
 import type { AgentSettings, AgentRuntimeSettings, ConfigFile, SearchProviderConfig } from "../../../_shared/types";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 import { PRECONFIGURED_PROVIDERS } from "../../../_shared/provider-registry";
 
 /** Migrate legacy agent fields to new structure */
@@ -10,6 +11,9 @@ export function migrateConfig(config: ConfigFile): ConfigFile {
   for (const [key, value] of Object.entries(agents)) {
     const legacy = value as unknown as AgentRuntimeSettings & { skillMds?: unknown };
     migrated[key] = {
+      // Preserve every current AgentSettings field. The old whitelist silently
+      // dropped color/additionalSystemInfo/systemPromptSections/workspaceManifest.
+      ...(value as AgentSettings),
       providerName: legacy.providerName,
       modelName: legacy.modelName,
       temperature: legacy.temperature,
@@ -69,6 +73,9 @@ export function migrateConfig(config: ConfigFile): ConfigFile {
 
   return {
     ...config,
+    // Backfill the whole dictation block for configs that predate vox (or
+    // fields added later). This is the regression guard for 2026-12-08.
+    dictation: { ...DEFAULT_DICTATION, ...(config.dictation ?? {}) },
     workspaceManifest: config.workspaceManifest ?? {},
     providers,
     agents: migrated,

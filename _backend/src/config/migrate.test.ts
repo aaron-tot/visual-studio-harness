@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { migrateConfig } from "./migrate";
 import type { ConfigFile } from "../../../_shared/types";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 
 describe("migrateConfig", () => {
   test("converts legacy agents to AgentSettings format", () => {
@@ -49,6 +51,26 @@ describe("migrateConfig", () => {
     const result = migrateConfig(legacy);
 
     expect(result.agents?.testAgent.agentMd).toEqual({ mode: "existing", path: "/path/to/md" });
+  });
+
+  test("backfills dictation for a config that predates the vox feature", () => {
+    const legacy = JSON.parse(
+      readFileSync(new URL("./__fixtures__/legacy-config-no-dictation.json", import.meta.url), "utf8"),
+    ) as ConfigFile;
+    const result = migrateConfig(legacy);
+    expect(result.dictation).toEqual(DEFAULT_DICTATION);
+  });
+
+  test("preserves agent fields outside the legacy whitelist", () => {
+    const legacy = JSON.parse(
+      readFileSync(new URL("./__fixtures__/legacy-config-no-dictation.json", import.meta.url), "utf8"),
+    ) as ConfigFile;
+    const result = migrateConfig(legacy);
+    const agent = result.agents?.Legacy;
+    expect(agent?.color).toBe("#ff00ff");
+    expect(agent?.additionalSystemInfo?.sections).toEqual(["todoList"]);
+    expect(agent?.systemPromptSections?.todoList).toBe(true);
+    expect(agent?.workspaceManifest?.maxDepth).toBe(5);
   });
 
   test("returns empty agents when agents is missing", () => {

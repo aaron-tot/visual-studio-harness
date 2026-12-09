@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConfigFile } from "../../../_shared/types";
@@ -7,6 +8,36 @@ import { getAgentSettings } from "../features/agents/runtime-settings";
 import { loadConfig } from "../storage/config";
 import { ConfigFileSchema } from "./schema";
 import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
+
+const LEGACY_FIXTURE = readFileSync(
+  new URL("./__fixtures__/legacy-config-no-dictation.json", import.meta.url),
+  "utf8",
+);
+
+describe("legacy config compatibility (2026-12-08 incident)", () => {
+  test("a config without dictation loads with DEFAULT_DICTATION", () => {
+    const parsed = ConfigFileSchema.parse(JSON.parse(LEGACY_FIXTURE));
+    expect(parsed.dictation).toEqual(DEFAULT_DICTATION);
+  });
+
+  test("a partial dictation block keeps supplied fields and fills the rest", () => {
+    const parsed = ConfigFileSchema.parse({
+      providers: [],
+      dictation: { enabled: true, enginePath: "/x" },
+    });
+    expect(parsed.dictation.enabled).toBe(true);
+    expect(parsed.dictation.enginePath).toBe("/x");
+    expect(parsed.dictation.port).toBe(DEFAULT_DICTATION.port);
+  });
+
+  test("loadConfig preserves providers instead of returning the fallback stub", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vsh-legacy-config-"));
+    await writeFile(join(dir, "config.json"), LEGACY_FIXTURE);
+    const cfg = await loadConfig(dir);
+    expect(cfg.providers.map((p) => p.displayName)).toEqual(["Test"]);
+    expect(cfg.dictation).toEqual(DEFAULT_DICTATION);
+  });
+});
 
 describe("ConfigFileSchema round-trip (spec §6)", () => {
   test("preserves toolExecutionMode, permissionRequestTimeout*, systemPromptBase", () => {

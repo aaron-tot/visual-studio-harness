@@ -1,0 +1,52 @@
+{
+  "providers": [
+    {
+      "displayName": "Test",
+      "baseUrl": "http://localhost:1/test",
+      "models": [{ "displayName": "test", "modelName": "test" }],
+      "test": true
+    }
+  ],
+  "agents": {
+    "Legacy": {
+      "providerName": "Test",
+      "modelName": "test",
+      "color": "#ff00ff",
+      "additionalSystemInfo": {
+        "sections": ["todoList"],
+        "visibility": "collapsed",
+        "includeTime": false,
+        "always": false
+      },
+      "systemPromptSections": {
+        "runtime": true,
+        "todoList": true,
+        "workspaceManifest": false
+      },
+      "workspaceManifest": { "maxDepth": 5 },
+      "skillMds": []
+    }
+  },
+  "defaultProvider": "Test",
+  "defaultModel": "test",
+  "systemPromptJoiners": {
+    "start": "",
+    "preGlobal": "<global>",
+    "postGlobal": "</global>",
+    "preAgent": "<agent>",
+    "postAgent": "</agent>",
+    "preSkills": "<skills>",
+    "postSkills": "</skills>",
+    "preProject": "<project>",
+    "postProject": "</project>",
+    "preRuntime": "<runtime>",
+    "postRuntime": "</runtime>",
+    "preTodoList": "<todoList>",
+    "postTodoList": "</todoList>",
+    "preWorkspaceManifest": "<workspaceManifest>",
+    "postWorkspaceManifest": "</workspaceManifest>",
+    "preExtras": "<extras>",
+    "postExtras": "</extras>",
+    "end": ""
+  }
+}

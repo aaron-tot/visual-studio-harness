@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 import { DictationConfigSchema } from "./dictation-schema";
 
 export const ThinkingEffortSchema = z.enum(["off", "low", "medium", "high"]);
@@ -188,8 +189,17 @@ export const PricingConfigSchema = z.object({
 
 export const ConfigFileSchema = z.object({
   providers: z.array(ProviderConfigSchema),
-  /** Local speech-to-text settings for the dictation engine. */
-  dictation: DictationConfigSchema,
+  /**
+   * Local speech-to-text settings for the dictation engine.
+   *
+   * Partial objects are accepted and merged with DEFAULT_DICTATION so a config
+   * that predates a new dictation field (or the whole feature) never fails to
+   * load. Never make this field bare-required again: the 2026-12-08 incident
+   * was caused by exactly that.
+   */
+  dictation: DictationConfigSchema.partial()
+    .default({})
+    .transform((v) => ({ ...DEFAULT_DICTATION, ...v })),
   /** @deprecated Search providers now live in each tool's `<name>.json` (`ToolConfig.searchProviders`). Kept so existing configs still load. */
   searchProviders: z.array(SearchProviderConfigSchema).default([]),
   updatesRepo: z.object({ owner: z.string(), name: z.string() }).optional(),

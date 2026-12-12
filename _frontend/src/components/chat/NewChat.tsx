@@ -31,6 +31,7 @@ import { SessionPanel } from "./SessionPanel";
 import { SlotWaitingBanner } from "../tools/SlotWaitingBanner";
 import { AgentChangeDock } from "../tools/AgentChangeDock";
 import type { SessionConfig, ThinkingEffort } from "../../../../_shared/types";
+import { resolveNewChatConfig } from "./new-chat-defaults";
 import {
   triggerPill,
   dropdownPanel,
@@ -373,13 +374,7 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
   const [modelError, setModelError] = useState(false);
 
   // Single source of truth for agent/model/thinking config
-  const initialAgent = (config.defaultAgent && config.agents?.[config.defaultAgent]) || undefined;
-  const [currentConfig, setCurrentConfig] = useState<SessionConfig>({
-    agentName: initialAgent ? config.defaultAgent! : null,
-    providerName: initialAgent?.providerName || config.defaultProvider || "",
-    modelName: initialAgent?.modelName || config.defaultModel || "",
-    thinkingEffort: initialAgent?.thinking?.effort || "off",
-  });
+  const [currentConfig, setCurrentConfig] = useState<SessionConfig>(() => resolveNewChatConfig(config, null));
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const snippets = config.snippets ?? [];
@@ -413,23 +408,18 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
 
   useEffect(() => {
     // A session's saved agent/model/thinking are authoritative (synced from
-    // sessionMeta below). Only apply the agent's config defaults in new-chat
-    // mode — and never when a session is open, even if the pill is still the
-    // previous session's agent (New Chat nulls sessionId before ChatArea
-    // clears the pill; a sessionId guard would re-fire this effect and clobber
-    // the user's last selection). Selecting an agent inside a session is
-    // handled by handleAgentSelect, which also persists to the session.
+    // sessionMeta below). Apply composer defaults in new-chat mode — and never
+    // when a session is open, even if the pill is still the previous session's
+    // agent (New Chat nulls sessionId before ChatArea clears the pill; a
+    // sessionId guard would re-fire this effect and clobber the user's last
+    // selection). The default agent uses General → Default Model; any other
+    // agent uses its own model. Selecting an agent inside a session is handled
+    // by handleAgentSelect, which also persists to the session.
     if (sessionMeta) return;
     if (selectedAgent) {
-      const agentConfig = config.agents?.[selectedAgent.id];
-      setCurrentConfig({
-        agentName: selectedAgent.id,
-        providerName: agentConfig?.providerName || config.defaultProvider || "",
-        modelName: agentConfig?.modelName || config.defaultModel || "",
-        thinkingEffort: agentConfig?.thinking?.effort || "off",
-      });
+      setCurrentConfig(resolveNewChatConfig(config, selectedAgent.id));
     }
-  }, [selectedAgent?.id, config.defaultProvider, config.defaultModel, config.agents]);
+  }, [selectedAgent?.id, config.defaultAgent, config.defaultProvider, config.defaultModel, config.agents]);
 
   // Leaving a session or mounting on the new-chat page: reset agent/model/
   // thinking to the configured "Defaults for new chats". Guarded by sessionId
@@ -437,13 +427,7 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
   // harmless (the guard fires but returns early).
   useEffect(() => {
     if (sessionId) return;
-    const agent = config.defaultAgent ? config.agents?.[config.defaultAgent] : undefined;
-    setCurrentConfig({
-      agentName: config.defaultAgent ?? null,
-      providerName: agent?.providerName || config.defaultProvider || "",
-      modelName: agent?.modelName || config.defaultModel || "",
-      thinkingEffort: agent?.thinking?.effort || "off",
-    });
+    setCurrentConfig(resolveNewChatConfig(config, null));
   }, [sessionId, config.defaultAgent, config.agents, config.defaultProvider, config.defaultModel]);
 
   useEffect(() => {
@@ -499,12 +483,7 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
     setCurrentConfig(prev => {
       const agent = config.defaultAgent && config.agents?.[config.defaultAgent];
       if (!prev.agentName && config.defaultAgent && agent) {
-        return {
-          agentName: config.defaultAgent,
-          providerName: agent.providerName || config.defaultProvider || "",
-          modelName: agent.modelName || config.defaultModel || "",
-          thinkingEffort: agent.thinking?.effort || "off",
-        };
+        return resolveNewChatConfig(config, null);
       }
       return {
         ...prev,
@@ -533,15 +512,15 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
   const handleSubmit = useCallback(() => {
     if (turnActive) return; // streaming / stopping / compacting
     if (!stagedChatInput.trim()) return;
+    if (config.dictation.stopOnSend) dictation.stop();
     if (!currentConfig.providerName || !currentConfig.modelName) {
       setModelError(true);
       return;
     }
-    console.log("Message Submitted: ",currentConfig)
     sendMessage(stagedChatInput, currentConfig);
     inputRef.current?.focus();
     if (!submitted) setSubmitted(true);
-  }, [stagedChatInput, sendMessage, submitted, currentConfig, turnActive]);
+  }, [stagedChatInput, sendMessage, submitted, currentConfig, turnActive, dictation, config.dictation.stopOnSend]);
 
   const handleContinue = useCallback(() => {
     sendMessage("continue", currentConfig);
@@ -710,7 +689,7 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
         </div>
       )}
 
-      <div id="chat-input-card" className="z-40" style={{
+      <div id="chat-input-card" className="z-[60]" style={{
         position: "absolute", left: "50%", transform: "translateX(-50%)",
         width: "100%", maxWidth: submitted || inSession ? "56rem" : "42rem",
         transition: "all 700ms ease-in-out",

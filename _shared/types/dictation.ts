@@ -45,6 +45,8 @@ export interface DictationConfig {
   alwaysReady: boolean;
   /** Only used when alwaysReady is false: exit the engine after this long idle. */
   idleExitSeconds: number;
+  /** true: submitting a message stops dictation. false: it keeps dictating into the composer. */
+  stopOnSend: boolean;
 }
 
 /**
@@ -84,6 +86,7 @@ export const DEFAULT_DICTATION: DictationConfig = {
   cacheDir: "~/.cache/vox",
   alwaysReady: false,
   idleExitSeconds: 300,
+  stopOnSend: false,
 };
 
 export type DictationActionKind = "text" | "key" | "delete_last" | "undo" | "stop";

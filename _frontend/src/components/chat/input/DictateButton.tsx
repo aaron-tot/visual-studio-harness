@@ -8,7 +8,7 @@
 
 import { AlertTriangle, Loader2, Mic } from "lucide-react";
 import { cn } from "../../../lib/utils";
-import type { DictationController } from "../../../features/dictation/useDictation";
+import type { DictationController } from "../../../features/dictation/state";
 
 interface DictateButtonProps {
   controller: DictationController;
@@ -18,9 +18,8 @@ interface DictateButtonProps {
 }
 
 export function DictateButton({ controller, large = false, className }: DictateButtonProps) {
-  const { state, pending, speech, detail, error, toggle } = controller;
-  const busy = state === "starting" || state === "decoding";
-  const label = describe(state, pending, speech, detail, error);
+  const { state, pending, speech, title, toggle } = controller;
+  const label = title;
   const size = large ? "py-3 px-4" : "px-3 py-2";
 
   return (
@@ -51,27 +50,6 @@ export function DictateButton({ controller, large = false, className }: DictateB
       {pending > 0 && <span className="text-[10px] tabular-nums opacity-80">{pending}</span>}
     </button>
   );
-}
-
-function describe(
-  state: DictationController["state"],
-  pending: number,
-  speech: boolean,
-  detail: string,
-  error: string,
-): string {
-  switch (state) {
-    case "starting":
-      return "starting dictation…";
-    case "listening":
-      return speech ? "listening — speak" : "listening — click to stop";
-    case "decoding":
-      return pending > 0 ? `transcribing ${pending} utterance(s)` : "transcribing…";
-    case "error":
-      return error || "dictation failed — click to retry";
-    default:
-      return detail ? `dictate (${detail})` : "dictate";
-  }
 }
 
 function tone(state: DictationController["state"]): string {

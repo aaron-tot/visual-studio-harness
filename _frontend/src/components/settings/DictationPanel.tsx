@@ -96,6 +96,13 @@ export function DictationPanel() {
       </Row>
 
       <Row
+        label="Stop listening when I send"
+        hint="off: dictation keeps listening and later speech lands in the empty composer"
+      >
+        <Toggle checked={dictation.stopOnSend} onChange={(stopOnSend) => patch({ stopOnSend })} />
+      </Row>
+
+      <Row
         label="Always ready"
         hint="keep the model in RAM so dictation starts instantly; off frees it after the idle window"
       >

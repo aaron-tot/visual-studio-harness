@@ -38,4 +38,5 @@ export const DictationConfigSchema = z.object({
   cacheDir: z.string().min(1),
   alwaysReady: z.boolean(),
   idleExitSeconds: z.number().int().nonnegative(),
+  stopOnSend: z.boolean(),
 });

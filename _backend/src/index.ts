@@ -27,6 +27,7 @@ import { registerAuditsRoutes } from "./rest/audits";
 import { registerResearchRoutes } from "./rest/research";
 import { registerAuditPromptsRoutes } from "./rest/audit-prompts";
 import { registerCustomToolsRoutes } from "./rest/custom-tools";
+import { registerCustomChatElementsRoutes } from "./rest/custom-chat-elements";
 import { registerMcpRoutes } from "./rest/mcp";
 import { registerWorkspaceGraphRoutes } from "./rest/workspace-graph";
 import { registerPricingRoutes } from "./rest/pricing";
@@ -335,6 +336,7 @@ async function main() {
   registerAuditPromptsRoutes(app, DATA_DIR);
   registerResearchRoutes(app, DATA_DIR);
   registerCustomToolsRoutes(app, DATA_DIR);
+  registerCustomChatElementsRoutes(app, DATA_DIR);
   registerMcpRoutes(app);
 
   // Workspace graph: create manager, register REST routes (per-workspace lookup via query param)

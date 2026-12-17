@@ -41,6 +41,28 @@ import {
   type ArchiveNoteParams,
 } from "../../rest/notes";
 import {
+  listElements as listCustomElements,
+  loadElement as loadCustomElement,
+  saveElement as saveCustomElement,
+  deleteElement as deleteCustomElement,
+  restoreVersion as restoreCustomElementVersion,
+  type SaveElementParams as CustomElementSaveParams,
+} from "../custom-chat-elements/store";
+import {
+  buildRenderDocument as buildCustomElementDocument,
+  type RenderRequest as CustomElementRenderRequest,
+  type RenderResult as CustomElementRenderResult,
+} from "../custom-chat-elements/render";
+import {
+  createSnapshot as createCustomElementSnapshot,
+  type CreateSnapshotParams as CustomElementSnapshotParams,
+} from "../custom-chat-elements/snapshots";
+import type {
+  CustomElementDetail,
+  CustomElementEntry,
+  CustomElementScope,
+} from "../../../../_shared/types/custom-chat-elements";
+import {
   resolveAuditsDir,
   readAuditDocument,
   listAudits,
@@ -251,6 +273,44 @@ export interface ToolServices {
   moveAudit: (
     params: Omit<import("../../rest/audits").MoveAuditParams, "dataDir">
   ) => Promise<{ fromPath: string; toPath: string; scope: import("../../rest/audits").AuditScope }>;
+
+  // ── custom chat elements ───────────────────────────────────────────
+  customChatElements: {
+    list: (
+      scope?: CustomElementScope,
+      workspaceRoot?: string,
+      sessionId?: string
+    ) => Promise<CustomElementEntry[]>;
+    load: (
+      name: string,
+      scope?: CustomElementScope,
+      workspaceRoot?: string,
+      sessionId?: string
+    ) => Promise<CustomElementDetail>;
+    save: (
+      params: Omit<CustomElementSaveParams, "dataDir">
+    ) => Promise<{ path: string; scope: CustomElementScope; version: number; created: boolean }>;
+    remove: (
+      name: string,
+      scope?: CustomElementScope,
+      workspaceRoot?: string,
+      sessionId?: string
+    ) => Promise<{ path: string }>;
+    restore: (
+      name: string,
+      version: number,
+      scope?: CustomElementScope,
+      workspaceRoot?: string,
+      sessionId?: string
+    ) => Promise<{ version: number }>;
+    render: (
+      request: Omit<CustomElementRenderRequest, "dataDir">,
+      resolvePath: (userPath: string) => Promise<string>
+    ) => Promise<CustomElementRenderResult>;
+    createSnapshot: (
+      params: Omit<CustomElementSnapshotParams, "dataDir">
+    ) => Promise<{ id: string }>;
+  };
 
   // ── audit prompts ──────────────────────────────────────────────────
   createPrompt: (
@@ -471,6 +531,21 @@ export function resolveToolCtx(
       deleteAudit: (name, scope, workspaceRoot, sessionId) =>
         deleteAudit(name, baseCtx.dataDir, scope, workspaceRoot, sessionId),
       moveAudit: (params) => moveAudit({ ...params, dataDir: baseCtx.dataDir }),
+      // custom chat elements
+      customChatElements: {
+        list: (scope, workspaceRoot, sessionId) =>
+          listCustomElements({ dataDir: baseCtx.dataDir, scope, workspaceRoot, sessionId }),
+        load: (name, scope, workspaceRoot, sessionId) =>
+          loadCustomElement({ dataDir: baseCtx.dataDir, name, scope, workspaceRoot, sessionId }),
+        save: (params) => saveCustomElement({ ...params, dataDir: baseCtx.dataDir }),
+        remove: (name, scope, workspaceRoot, sessionId) =>
+          deleteCustomElement({ dataDir: baseCtx.dataDir, name, scope, workspaceRoot, sessionId }),
+        restore: (name, version, scope, workspaceRoot, sessionId) =>
+          restoreCustomElementVersion({ dataDir: baseCtx.dataDir, name, version, scope, workspaceRoot, sessionId }),
+        render: (request, resolvePath) =>
+          buildCustomElementDocument({ ...request, dataDir: baseCtx.dataDir }, resolvePath),
+        createSnapshot: (params) => createCustomElementSnapshot({ ...params, dataDir: baseCtx.dataDir }),
+      },
       // audit prompts
       createPrompt: (params) => createPrompt(promptsDir(), params),
       editPrompt: (id, updates) => editPrompt(promptsDir(), id, updates),

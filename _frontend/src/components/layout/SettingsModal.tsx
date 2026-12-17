@@ -15,6 +15,7 @@ import { SystemPromptPanel } from "../settings/SystemPromptPanel";
 import { McpServersPanel } from "../settings/McpServersPanel";
 import { McpServerEditor } from "../settings/McpServerEditor";
 import { CustomToolsPanel } from "../settings/CustomToolsPanel";
+import { CustomElementsPanel } from "../settings/CustomElementsPanel";
 import { SearchProvidersPanel } from "../settings/SearchProvidersPanel";
 import { ContextPanel } from "../settings/ContextPanel";
 import { useConfigStore } from "../../stores/config";
@@ -25,7 +26,7 @@ import { MdsScopePaths } from "../../features/mds/MdsScopePaths";
 
 const TEMPLATE_NAMES = PRECONFIGURED_PROVIDERS.map((d) => d.name);
 
-type Tab = "general" | "providers" | "agents" | "prompts" | "tools" | "context" | "knowledge" | "dictation" | "test-models";
+type Tab = "general" | "providers" | "agents" | "prompts" | "tools" | "elements" | "context" | "knowledge" | "dictation" | "test-models";
 type ToolsSubTab = "builtin" | "custom" | "mcp";
 type PromptsSubTab = "mds" | "system";
 
@@ -107,6 +108,7 @@ export function SettingsModal({
           {tabBtn("agents", "Agents")}
           {tabBtn("prompts", "Prompts & Skills")}
           {tabBtn("tools", "Tools")}
+          {tabBtn("elements", "Elements")}
           {tabBtn("context", "Context")}
           {tabBtn("knowledge", "Knowledge")}
           {tabBtn("dictation", "Dictation")}
@@ -231,6 +233,12 @@ export function SettingsModal({
           {tab === "test-models" && (
             <div key={`test-models-${tabVersion}`} className="flex-1 p-4 overflow-y-auto">
               <TestModelsPanel />
+            </div>
+          )}
+
+          {tab === "elements" && (
+            <div key={`elements-${tabVersion}`} className="flex-1 overflow-hidden">
+              <CustomElementsPanel sessionId={sessionId} />
             </div>
           )}
 

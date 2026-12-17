@@ -15,6 +15,7 @@ import { customToolTool } from "./builtins/custom_tool";
 import { designTool } from "./consolidated/design";
 import { listTool } from "./builtins/list";
 import { notesTool } from "./consolidated/notes";
+import { customChatElementTool } from "./consolidated/custom_chat_element";
 import { auditTool } from "./consolidated/audit";
 import { graphTool } from "./consolidated/graph";
 import { knowledgeTool } from "./consolidated/knowledge";
@@ -40,6 +41,7 @@ const ALL_TOOLS: (ToolDef | ((agents?: Record<string, AgentSettings>) => ToolDef
   designTool,
   listTool,
   notesTool,
+  customChatElementTool,
   auditTool,
   graphTool,
   knowledgeTool,

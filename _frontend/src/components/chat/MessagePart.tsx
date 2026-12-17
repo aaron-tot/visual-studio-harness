@@ -12,6 +12,7 @@ import { useChatStore } from "../../stores/chat";
 import { TextPart } from "./parts/TextPart";
 import { ThinkingPart } from "./parts/ThinkingPart";
 import { ToolCallPart } from "./parts/ToolCallPart";
+import { ChatElementPart } from "./parts/ChatElementPart";
 import { QuestionPart } from "./parts/QuestionPart";
 import { AgentPart } from "./parts/AgentPart";
 import { SubtaskPart } from "./parts/SubtaskPart";
@@ -38,6 +39,7 @@ export { isAdditionalSystemInfoPart };
 
 export function MessagePart({ part, allParts, toolCacheByCallId, isStreaming, agentName, modelName, durationMs }: MessagePartProps) {
   const sessionId = useChatStore((s) => s.sessionId);
+  const workspaceRoot = useChatStore((s) => s.workspaceRoot);
 
   // Skip sub-agent child tool calls at the top level — they render nested inside the task card
   if (part.type === "tool" && part.parentToolCallId) {
@@ -57,6 +59,31 @@ export function MessagePart({ part, allParts, toolCacheByCallId, isStreaming, ag
       return <ThinkingPart content={part.content} isStreaming={isStreaming} liveTps={part.liveTps} />;
 
     case "tool": {
+      // custom_chat_element render calls render the element inline instead of
+      // a tool card. Save/read/list/delete and failures keep the normal card.
+      const elementArgs = part.args as
+        | { action?: string; name?: string; scope?: "session" | "project" | "global"; data?: unknown; dataFile?: string }
+        | undefined;
+      if (
+        part.toolName === "custom_chat_element" &&
+        elementArgs?.action === "render" &&
+        part.status !== "error" &&
+        !part.error &&
+        elementArgs.name
+      ) {
+        return (
+          <ChatElementPart
+            name={elementArgs.name}
+            scope={elementArgs.scope}
+            data={elementArgs.data}
+            dataFile={elementArgs.dataFile}
+            workspaceRoot={workspaceRoot}
+            sessionId={sessionId ?? undefined}
+            pending={part.status !== "completed"}
+          />
+        );
+      }
+
       // For task tool calls, find and pass child tool calls
       const childParts = part.toolName === "task" && allParts
         ? allParts.filter(

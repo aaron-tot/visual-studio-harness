@@ -1,0 +1,55 @@
+{
+  "name": "custom_chat_element",
+  "description": "Create, edit, delete, list and RENDER custom chat elements — agent-authored sandboxed HTML+JS blocks shown inline in the chat message. Read skill:custom_chat_element first: it covers when to use an element instead of markdown, the three scopes (project is the default), and how `data` vs `dataFile` saves tokens. Set 'action' to pick the operation.",
+  "entry": "index.ts",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["render", "save", "read", "list", "delete"],
+        "description": "Operation: render | save | read | list | delete"
+      },
+      "name": {
+        "type": "string",
+        "description": "Element name (slug: lowercase letters, digits, hyphens)"
+      },
+      "scope": {
+        "type": "string",
+        "enum": ["session", "project", "global"],
+        "description": "Scope: project (default), session, global. Omitted on read/render/delete resolves session→project→global"
+      },
+      "title": {
+        "type": "string",
+        "description": "Human-readable title shown in the chat block (save)"
+      },
+      "description": {
+        "type": "string",
+        "description": "What the element is for — shown to the model in list (save)"
+      },
+      "html": {
+        "type": "string",
+        "description": "Element HTML + inline JS; read window.__DATA__ (save)"
+      },
+      "dataSchema": {
+        "type": "object",
+        "description": "Optional JSON Schema describing the data payload (save)"
+      },
+      "sampleData": {
+        "description": "Optional sample payload for previews (save)"
+      },
+      "data": {
+        "description": "Inline JSON payload for render (any JSON value)"
+      },
+      "dataFile": {
+        "type": "string",
+        "description": "Workspace-relative path to a JSON file to use as the payload instead of `data` (render)"
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "enabled": true,
+  "permissionDefault": "allow"
+}

@@ -1,6 +1,6 @@
 {
   "name": "VISUAL STUDIO HARNESS",
-  "version": "0.0.45-alpha",
+  "version": "0.0.46-alpha",
   "private": true,
   "type": "module",
   "workspaces": ["_backend", "_frontend", "_shared"],

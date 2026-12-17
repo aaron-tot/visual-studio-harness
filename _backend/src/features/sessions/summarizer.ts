@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { streamText } from "ai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { loadConfig } from "../../storage/config";
+import { identityHeaders } from "../../llm/identity";
+import { compactionLog } from "../chat/compaction-log";
 import type { ProviderConfig as Provider } from "../../../../_shared/types/config";
 
 const DEFAULT_SUMMARIZATION_PROMPT = [
@@ -73,15 +75,26 @@ export async function runSummarizer(
   const fallbackRef = splitModelRef(opts.fallbackModelRef);
   const promptContent = (await readSummarizationPrompt(opts.promptMd)) ?? DEFAULT_SUMMARIZATION_PROMPT;
 
+  // Strict resolution: a stored ref names ONE provider/model. Substituting the
+  // first enabled provider/model when the name does not match would silently
+  // summarize with a model the user never selected — fail loudly instead.
   const resolveRef = (ref: { providerName: string; modelName: string } | null): SummarizerModel | null => {
     if (!ref) return null;
-    const provider = providers.find((p) => p.displayName === ref.providerName && p.enabled !== false) ??
-      providers.find((p) => p.enabled !== false);
-    if (!provider) return null;
-    const model = provider.models.find(
-      (m) => m.displayName === ref.modelName && m.enabled !== false,
-    ) ?? provider.models.find((m) => m.enabled !== false);
-    if (!model) return null;
+    const refLabel = `"${ref.providerName}/${ref.modelName}"`;
+    const provider = providers.find((p) => p.displayName === ref.providerName);
+    if (!provider) {
+      throw new Error(`summarizer: provider not configured for ref ${refLabel}`);
+    }
+    if (provider.enabled === false) {
+      throw new Error(`summarizer: provider is disabled for ref ${refLabel}`);
+    }
+    const model = provider.models.find((m) => m.displayName === ref.modelName);
+    if (!model) {
+      throw new Error(`summarizer: model not configured on provider for ref ${refLabel}`);
+    }
+    if (model.enabled === false) {
+      throw new Error(`summarizer: model is disabled for ref ${refLabel}`);
+    }
     return { provider, model };
   };
 
@@ -99,7 +112,13 @@ export async function runSummarizer(
     return createOpenAICompatible({
       baseURL: p.baseUrl,
       apiKey: p.apiKey || "no-key",
-      headers: p.headers,
+      // Same identity contract as chat turns (stream-llm): the conversation id
+      // must reach the provider or OpenCode Go/Zen answer 400 MissingSessionID.
+      // provider.headers wins, matching the chat path.
+      headers: {
+        ...identityHeaders({ sessionId: opts.sessionId }),
+        ...(p.headers ?? {}),
+      },
       name: p.displayName,
     });
   };
@@ -113,6 +132,14 @@ export async function runSummarizer(
     let fullText = "";
     let finalUsage: SummarizerResult["usage"] = null;
     const reasoning: string[] = [];
+
+    compactionLog("summarizer: request", {
+      provider: prov.displayName,
+      model: mdl.modelName,
+      messages: opts.messages.length,
+      chars: opts.messages.reduce((sum, m) => sum + m.content.length, 0),
+      session: opts.sessionId ?? null,
+    });
 
     const result = streamText({
       model: sdk(mdl.modelName),
@@ -150,12 +177,26 @@ export async function runSummarizer(
       }
     }
 
+    compactionLog("summarizer: done", {
+      provider: prov.displayName,
+      model: mdl.modelName,
+      chars: fullText.length,
+      inputTokens: finalUsage?.inputTokens ?? null,
+      outputTokens: finalUsage?.outputTokens ?? null,
+      reasoningChars: reasoning.join("").length,
+    });
     return { text: fullText, usage: finalUsage, reasoning };
   };
 
   try {
     return await streamFrom(primary.provider, primary.model);
   } catch (primaryErr) {
+    compactionLog("summarizer: FAILED", {
+      provider: primary.provider.displayName,
+      model: primary.model.modelName,
+      error: primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
+      fallbackModelRef: opts.fallbackModelRef ?? null,
+    });
     if (fallback) {
       const fbSdk = makeSdkProvider(fallback.provider);
       if (fbSdk) {

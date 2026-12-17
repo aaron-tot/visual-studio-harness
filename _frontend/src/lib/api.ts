@@ -1526,6 +1526,7 @@ export interface SessionContextConfig {
   summarizeIncludePriorSummary?: boolean;
   summarizationSafetyMargin?: number;
   summarizationPriorTurns?: number;
+  summarizeIncludeLatestUserMessage?: boolean;
 }
 
 export function getSessionContextConfig(sessionId: string) {

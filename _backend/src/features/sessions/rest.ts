@@ -28,7 +28,7 @@ import {
 import { buildUsageTree, buildTurnStepsTree } from "../chat/usage-tree";
 import { sessionHasTurns, getTurnByNumber, getNextTurnNumber, listContextTurnIds, createTurn, createStep, finalizeStep } from "../chat/db-trace";
 import { cancelSession, abortAllActiveSessions } from "../chat/session-abort";
-import { compactLiveDb } from "./archive";
+import { reclaimLiveDb } from "./archive";
 import { sendSessionStateToSession } from "./view-tracker";
 import { buildModelMessages } from "../chat/message-builder";
 import type { ModelMessage as CoreMessage } from "ai";
@@ -73,14 +73,17 @@ export function registerSessionRoutes(app: FastifyInstance, dataDir: string) {
 
   /**
    * Manual DB compaction: abort all in-flight sessions so nothing is writing,
-   * then VACUUM the main DB so archived/deleted rows actually free disk.
+   * then reclaim the main DB's freelist so archived/deleted rows actually free
+   * disk. Uses incremental_vacuum when the DB supports it, otherwise a full
+   * VACUUM that also converts the DB to incremental mode (so later compactions
+   * and any reclaim are cheap).
    */
   app.post("/api/db/compact", async (_request, reply) => {
     const aborted = abortAllActiveSessions(dataDir);
     // Give aborted turns a brief moment to unwind current writes.
     await new Promise((r) => setTimeout(r, 250));
     try {
-      const compacted = compactLiveDb(dataDir);
+      const compacted = reclaimLiveDb(dataDir);
       return { ok: true, abortedSessions: aborted.length, ...compacted };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -250,6 +253,7 @@ export function registerSessionRoutes(app: FastifyInstance, dataDir: string) {
       summarizeIncludePriorSummary?: boolean | null;
       summarizationSafetyMargin?: number | null;
       summarizationPriorTurns?: number | null;
+      summarizeIncludeLatestUserMessage?: boolean | null;
     };
 
     // Merge with existing config
@@ -276,6 +280,7 @@ export function registerSessionRoutes(app: FastifyInstance, dataDir: string) {
       summarizeIncludePriorSummary: body.summarizeIncludePriorSummary !== undefined ? body.summarizeIncludePriorSummary : existingCtx.summarizeIncludePriorSummary ?? true,
       summarizationSafetyMargin: body.summarizationSafetyMargin !== undefined ? body.summarizationSafetyMargin : existingCtx.summarizationSafetyMargin ?? 0.2,
       summarizationPriorTurns: body.summarizationPriorTurns !== undefined ? body.summarizationPriorTurns : existingCtx.summarizationPriorTurns ?? 0,
+      summarizeIncludeLatestUserMessage: body.summarizeIncludeLatestUserMessage !== undefined ? body.summarizeIncludeLatestUserMessage : existingCtx.summarizeIncludeLatestUserMessage ?? true,
     };
     setSessionModelConfigJson(id, JSON.stringify(existing), dataDir);
     return { ok: true };
@@ -372,7 +377,8 @@ export function registerSessionRoutes(app: FastifyInstance, dataDir: string) {
         o["mode"] !== undefined || o["windowSize"] !== undefined || o["pinnedTurn"] !== undefined ||
         o["autoCompactionEnabled"] !== undefined || o["autoCompactionTriggerTokens"] !== undefined || o["autoCompactionShowIndicator"] !== undefined ||
         o["summarizationModel"] !== undefined || o["summarizationFallbackModel"] !== undefined || o["summarizationPromptMd"] !== undefined ||
-        o["summarizeIncludePriorSummary"] !== undefined || o["summarizationSafetyMargin"] !== undefined || o["summarizationPriorTurns"] !== undefined;
+        o["summarizeIncludePriorSummary"] !== undefined || o["summarizationSafetyMargin"] !== undefined ||
+        o["summarizationPriorTurns"] !== undefined || o["summarizeIncludeLatestUserMessage"] !== undefined;
     const owner =
       (sessionEnabled && hasOwn(session)) ? "session"
       : (projectEnabled && hasOwn(project)) ? "project"
@@ -400,6 +406,7 @@ export function registerSessionRoutes(app: FastifyInstance, dataDir: string) {
       summarizeIncludePriorSummary: (pick("summarizeIncludePriorSummary") as boolean | undefined) ?? true,
       summarizationSafetyMargin: (pick("summarizationSafetyMargin") as number | undefined) ?? 0.2,
       summarizationPriorTurns: Math.max(0, Math.floor((pick("summarizationPriorTurns") as number | undefined) ?? 0)),
+      summarizeIncludeLatestUserMessage: (pick("summarizeIncludeLatestUserMessage") as boolean | undefined) ?? true,
       enabled: sessionEnabled ? true : projectEnabled ? true : false,
       owner,
     };

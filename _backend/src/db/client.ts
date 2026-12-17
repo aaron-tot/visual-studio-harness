@@ -99,7 +99,8 @@ function ensureSchema(sqlite: Database): void {
       raw_request_json TEXT,
       raw_response_json TEXT,
       config_snapshot_json TEXT,
-      kind TEXT NOT NULL DEFAULT 'turn'
+      kind TEXT NOT NULL DEFAULT 'turn',
+      origin TEXT NOT NULL DEFAULT 'user'
     );
   `);
   // Migration: add config_snapshot_json column for existing databases
@@ -109,6 +110,10 @@ function ensureSchema(sqlite: Database): void {
   // Migration: add kind column for existing databases
   try {
     sqlite.run(`ALTER TABLE turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'turn'`);
+  } catch {}
+  // Migration: add origin column for existing databases
+  try {
+    sqlite.run(`ALTER TABLE turns ADD COLUMN origin TEXT NOT NULL DEFAULT 'user'`);
   } catch {}
   // Migration: add pricing columns for existing databases
   try {

@@ -15,6 +15,7 @@ import { getModelPricing } from "../pricing/models-dev";
 import { loadConfig } from "../../storage/config";
 import type { ProviderConfig, ModelConfig } from "../../../../_shared/types/config";
 import { splitModelRef } from "./summarizer";
+import { compactionLog } from "../chat/compaction-log";
 
 /** Default fraction of the summarizer context reserved as headroom. */
 export const DEFAULT_SAFETY_MARGIN = 0.2;
@@ -35,6 +36,21 @@ export function perBlockBudget(maxContext: number, margin: number): number {
 export interface SummarizerTurn {
   role: "user" | "assistant";
   content: string;
+}
+
+/**
+ * Label prepended to the user message that triggered an auto-compaction. That
+ * message is NOT part of the history being summarized (its turn does not exist
+ * yet), so the summarizer must not fold it into the summary — it only signals
+ * the human's current direction.
+ */
+export const UPCOMING_USER_MESSAGE_LABEL =
+  "Upcoming user message (sent AFTER the turns above — not part of the history to summarize; " +
+  "use it to judge which details above the human still needs and what to keep):";
+
+/** Build the labelled summarizer-only turn for the triggering user message. */
+export function buildUpcomingUserMessage(content: string): SummarizerTurn {
+  return { role: "user", content: `${UPCOMING_USER_MESSAGE_LABEL}\n${content}` };
 }
 
 /** A conversation message from the chat projection (turnId + role/content). */
@@ -106,6 +122,8 @@ export function planChunks(options: {
   budget: number;
   /** Raw turns preceding the range, also sent to every block (fixed overhead). */
   priorTurns?: SummarizerTurn[];
+  /** Upcoming (not-yet-answered) user message, sent to every block (fixed overhead). */
+  upcomingUserMessage?: SummarizerTurn;
 }): BlockBoundary[] {
   const { turns, prioritySummary, prompt, budget } = options;
   if (turns.length === 0) return [];
@@ -115,6 +133,7 @@ export function planChunks(options: {
     [
       ...(options.priorTurns ?? []),
       ...(prioritySummary ? [{ role: "user" as const, content: `Previous summary:\n${prioritySummary}` }] : []),
+      ...(options.upcomingUserMessage ? [options.upcomingUserMessage] : []),
     ],
   ) + countTokens(prompt);
 
@@ -179,29 +198,80 @@ export async function resolveSummarizerContextLimit(options: {
   const config = await loadConfig(options.dataDir);
   const providers = config.providers ?? [];
 
+  // Strict: a stored ref names exactly ONE provider/model. Substituting the
+  // first enabled provider/model on a name mismatch would summarize with a model
+  // the user never selected — resolve null and log the failing half instead.
+  // Mirrors runSummarizer.resolveRef (summarizer.ts): one contract for both.
   const tryRef = async (ref: string): Promise<number | null> => {
     const parsed = splitModelRef(ref);
-    if (!parsed) return null;
+    if (!parsed) {
+      compactionLog("context-limit: invalid ref", { ref });
+      return null;
+    }
     const provider: ProviderConfig | undefined = providers.find(
-      (p: ProviderConfig) => p.displayName === parsed.providerName && p.enabled !== false,
-    ) ?? providers.find((p: ProviderConfig) => p.enabled !== false);
-    if (!provider) return null;
+      (p: ProviderConfig) => p.displayName === parsed.providerName,
+    );
+    if (!provider) {
+      compactionLog("context-limit: provider not configured", {
+        ref, configured: providers.map((p) => p.displayName),
+      });
+      return null;
+    }
+    if (provider.enabled === false) {
+      compactionLog("context-limit: provider is disabled", {
+        ref, provider: provider.displayName,
+      });
+      return null;
+    }
     const model: ModelConfig | undefined = provider.models.find(
-      (m: ModelConfig) => m.displayName === parsed.modelName && m.enabled !== false,
-    ) ?? provider.models.find((m: ModelConfig) => m.enabled !== false);
-    if (!model) return null;
+      (m: ModelConfig) => m.displayName === parsed.modelName,
+    );
+    if (!model) {
+      compactionLog("context-limit: model not configured", {
+        ref, provider: provider.displayName, modelCount: provider.models.length,
+      });
+      return null;
+    }
+    if (model.enabled === false) {
+      compactionLog("context-limit: model is disabled", {
+        ref, model: model.displayName,
+      });
+      return null;
+    }
     try {
       const snap = await getModelPricing(provider, model.modelName, config, options.dataDir);
-      return snap?.found && typeof snap.limitContext === "number" && snap.limitContext > 0
-        ? snap.limitContext
-        : null;
-    } catch {
+      if (!snap?.found) {
+        compactionLog("context-limit: model not in pricing catalog", {
+          ref, provider: provider.displayName, baseUrl: provider.baseUrl,
+          pricingProviderId: snap?.providerId ?? "", reason: snap?.error ?? "no snapshot",
+        });
+        return null;
+      }
+      if (!(typeof snap.limitContext === "number" && snap.limitContext > 0)) {
+        compactionLog("context-limit: catalog entry has no context window", {
+          ref, provider: provider.displayName, modelId: model.modelName,
+        });
+        return null;
+      }
+      return snap.limitContext;
+    } catch (err) {
+      compactionLog("context-limit: pricing lookup threw", {
+        ref, error: err instanceof Error ? err.message : String(err),
+      });
       return null;
     }
   };
 
   const primary = await tryRef(options.modelRef);
   if (primary != null) return primary;
-  if (options.fallbackModelRef) return tryRef(options.fallbackModelRef);
+  if (options.fallbackModelRef) {
+    compactionLog("context-limit: trying configured summarization fallback model", {
+      modelRef: options.modelRef, fallbackModelRef: options.fallbackModelRef,
+    });
+    return tryRef(options.fallbackModelRef);
+  }
+  compactionLog("context-limit: UNRESOLVED — auto-compaction will be blocked", {
+    modelRef: options.modelRef,
+  });
   return null;
 }

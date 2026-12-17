@@ -438,6 +438,26 @@ export function GeneralPanel() {
           }}
         />
 
+        <div className="border border-zinc-800 rounded-lg p-3">
+          <label className="flex items-start gap-3 cursor-pointer group">
+            <input
+              type="checkbox"
+              checked={config.autoContinueHideFromChat ?? false}
+              onChange={(e) => patch({ autoContinueHideFromChat: e.target.checked })}
+              className="mt-0.5 rounded border-zinc-600 bg-zinc-800 text-blue-500 focus:ring-blue-500/30"
+            />
+            <div>
+              <div className="text-sm text-zinc-200 group-hover:text-zinc-100">
+                Hide auto-continue messages from chat
+              </div>
+              <div className="text-xs text-zinc-500 mt-0.5">
+                The nudge prompts above are still sent to the model and kept in
+                history — they are simply not rendered as bubbles in the chat.
+              </div>
+            </div>
+          </label>
+        </div>
+
         {/* Provider error auto-retry */}
         <StreamRetryRow
           config={config}

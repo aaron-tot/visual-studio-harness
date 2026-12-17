@@ -125,6 +125,13 @@ export const turns = sqliteTable("turns", {
 
   /** Turn kind: 'turn' (normal) or 'summary' (in-context summarization) */
   kind: text("kind").notNull().default("turn"),
+
+  /**
+   * Who authored this turn's user content: 'user' (default, a real send) or
+   * 'auto_continue' (prompt injected by the auto-continue loop). Persisted so
+   * the chat UI can hide nudge bubbles without perturbing model context.
+   */
+  origin: text("origin").notNull().default("user"),
 }, (t) => ({
   sessionTurnUq: uniqueIndex("uq_turns_session_number").on(t.sessionId, t.turnNumber),
   sessionIdx: index("idx_turns_session_id").on(t.sessionId),

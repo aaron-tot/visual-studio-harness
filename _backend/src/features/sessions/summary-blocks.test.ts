@@ -1,7 +1,123 @@
-import { test, describe, expect } from "bun:test";
-import { planChunks, perBlockBudget, clampSafetyMargin, DEFAULT_SAFETY_MARGIN, extractPriorTurns } from "./summary-blocks";
+import { test, describe, expect, spyOn, afterEach } from "bun:test";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  planChunks,
+  perBlockBudget,
+  clampSafetyMargin,
+  DEFAULT_SAFETY_MARGIN,
+  extractPriorTurns,
+  resolveSummarizerContextLimit,
+  buildUpcomingUserMessage,
+  UPCOMING_USER_MESSAGE_LABEL,
+} from "./summary-blocks";
 
 const turn = (content: string) => ({ role: "user" as const, content });
+
+describe("resolveSummarizerContextLimit strict resolution", () => {
+  const originalFetch = globalThis.fetch;
+  let errorSpy: ReturnType<typeof spyOn> | undefined;
+  let dir = "";
+  let lines: string[] = [];
+
+  // A models.dev-shaped catalog using the CURRENT inference URLs, so the test
+  // also exercises the flavor-tolerant URL matcher end to end.
+  const catalog = {
+    "opencode-go": {
+      api: "https://opencode.ai/inference/go/openai/v1",
+      models: {
+        "deepseek-v4.1-flash": { cost: { input: 0.15, output: 0.6 }, limit: { context: 1_000_000 } },
+      },
+    },
+  };
+
+  const GO_PROVIDER = {
+    displayName: "OpenCode Go",
+    baseUrl: "https://opencode.ai/zen/go/v1",
+    models: [{ displayName: "deepseek-v4.1-flash", modelName: "deepseek-v4.1-flash" }],
+  };
+
+  async function setup(providers: unknown[]): Promise<string> {
+    dir = await mkdtemp(join(tmpdir(), "vsh-summary-blocks-strict-"));
+    const sourceUrl = `https://models.dev/api.test-${Date.now()}-${Math.random()}`;
+    await writeFile(
+      join(dir, "config.json"),
+      JSON.stringify({ pricing: { enabled: true, sourceUrl, cacheTtlMinutes: 60 }, providers }),
+    );
+    globalThis.fetch = (async () => ({ ok: true, json: async () => catalog })) as unknown as typeof fetch;
+    return dir;
+  }
+
+  afterEach(async () => {
+    globalThis.fetch = originalFetch;
+    errorSpy?.mockRestore();
+    errorSpy = undefined;
+    if (dir) await rm(dir, { recursive: true, force: true });
+    dir = "";
+  });
+
+  function captureLogs(): void {
+    lines = [];
+    errorSpy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    });
+  }
+
+  test("resolves the configured provider/model exactly (Go flash)", async () => {
+    const d = await setup([GO_PROVIDER]);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({ modelRef: "OpenCode Go/deepseek-v4.1-flash", dataDir: d }))
+      .toBe(1_000_000);
+    expect(lines.join("\n")).not.toContain("mismatch");
+  });
+
+  test("unknown provider blocks instead of using another provider", async () => {
+    const d = await setup([GO_PROVIDER]);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({ modelRef: "Ghost/deepseek-v4.1-flash", dataDir: d })).toBeNull();
+    expect(lines.join("\n")).toContain("provider not configured");
+  });
+
+  test("disabled provider blocks instead of using another provider", async () => {
+    const d = await setup([{ ...GO_PROVIDER, enabled: false }]);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({ modelRef: "OpenCode Go/deepseek-v4.1-flash", dataDir: d })).toBeNull();
+    expect(lines.join("\n")).toContain("provider is disabled");
+  });
+
+  test("unknown model blocks instead of using another model", async () => {
+    const d = await setup([GO_PROVIDER]);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({ modelRef: "OpenCode Go/ghost-model", dataDir: d })).toBeNull();
+    expect(lines.join("\n")).toContain("model not configured");
+  });
+
+  test("disabled model blocks instead of substituting an enabled sibling", async () => {
+    const providers = [{
+      ...GO_PROVIDER,
+      models: [
+        { displayName: "deepseek-v4.1-flash", modelName: "deepseek-v4.1-flash", enabled: false },
+        { displayName: "glm-5.3", modelName: "glm-5.3", enabled: true },
+      ],
+    }];
+    const d = await setup(providers);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({ modelRef: "OpenCode Go/deepseek-v4.1-flash", dataDir: d })).toBeNull();
+    expect(lines.join("\n")).toContain("model is disabled");
+  });
+
+  test("uses the user-configured fallback model when the primary does not resolve", async () => {
+    const d = await setup([GO_PROVIDER]);
+    captureLogs();
+    expect(await resolveSummarizerContextLimit({
+      modelRef: "Ghost/nope",
+      fallbackModelRef: "OpenCode Go/deepseek-v4.1-flash",
+      dataDir: d,
+    })).toBe(1_000_000);
+    expect(lines.join("\n")).toContain("trying configured summarization fallback model");
+  });
+});
 
 describe("clampSafetyMargin", () => {
   test("uses default for non-number / NaN", () => {
@@ -88,6 +204,28 @@ describe("planChunks", () => {
     ).toThrow();
   });
 
+  test("upcomingUserMessage counts toward the per-block budget (fixed overhead)", () => {
+    const turns = Array.from({ length: 12 }, (_, i) => turn(`turn ${i}`));
+    const noUpcoming = planChunks({ turns, prioritySummary: null, prompt: "p", budget: 300 });
+    const withUpcoming = planChunks({
+      turns, prioritySummary: null, prompt: "p", budget: 300,
+      upcomingUserMessage: buildUpcomingUserMessage("y".repeat(400)),
+    });
+    expect(withUpcoming.length).toBeGreaterThanOrEqual(noUpcoming.length);
+  });
+
+  test("throws when the upcoming message alone exhausts the budget", () => {
+    expect(() =>
+      planChunks({
+        turns: [turn("short")],
+        prioritySummary: null,
+        prompt: "p",
+        budget: 50,
+        upcomingUserMessage: buildUpcomingUserMessage("z".repeat(10_000)),
+      }),
+    ).toThrow();
+  });
+
   test("priorTurns count toward the per-block budget (fixed overhead)", () => {
     const mk = (content: string) => ({ role: "user" as const, content });
     const turns = Array.from({ length: 12 }, (_, i) => mk(`turn ${i}`));
@@ -99,6 +237,16 @@ describe("planChunks", () => {
       priorTurns: [mk("x".repeat(400))],
     });
     expect(withPrior.length).toBeGreaterThanOrEqual(noPrior.length);
+  });
+});
+
+describe("buildUpcomingUserMessage", () => {
+  test("labels the message so it is not read as history, and keeps the text verbatim", () => {
+    const msg = buildUpcomingUserMessage("now switch to the parser bug");
+    expect(msg.role).toBe("user");
+    expect(msg.content.startsWith(UPCOMING_USER_MESSAGE_LABEL)).toBe(true);
+    expect(msg.content.endsWith("now switch to the parser bug")).toBe(true);
+    expect(msg.content).toContain("not part of the history to summarize");
   });
 });
 

@@ -33,7 +33,6 @@ export function closeAllConnections(): void {
 
 function broadcast(payload: unknown): void {
   const msg = JSON.stringify(payload);
-  console.log("Backend received payload: ",payload)
   for (const socket of connections) {
     if (socket.readyState === WebSocket.OPEN) {
       try { socket.send(msg); } catch {}

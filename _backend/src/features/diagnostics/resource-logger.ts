@@ -63,10 +63,11 @@ function sampleSystemCpu(prev: os.CpuInfo[]): { pct: number; cur: os.CpuInfo[] }
   return { pct, cur };
 }
 
-function readGpu(): string {
-  // Best-effort; log unavailability explicitly (no silent fallback).
+async function readGpu(): Promise<string> {
+  // Best-effort; log unavailability explicitly (no silent fallback). Async spawn
+  // so a slow nvidia-smi never blocks the event loop (F5).
   try {
-    const r = Bun.spawnSync(
+    const proc = Bun.spawn(
       [
         "nvidia-smi",
         "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
@@ -74,8 +75,9 @@ function readGpu(): string {
       ],
       { stdout: "pipe", stderr: "ignore" }
     );
-    if (r.exitCode === 0) {
-      const line = r.stdout.toString().trim().split("\n")[0];
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    if (code === 0) {
+      const line = out.trim().split("\n")[0];
       if (line) return `nvidia[util%,memUsed,total,temp]=${line}`;
     }
   } catch {
@@ -84,13 +86,14 @@ function readGpu(): string {
   return "unavailable(nvidia-smi)";
 }
 
-function topProcs(): string {
+async function topProcs(): Promise<string> {
   try {
-    const r = Bun.spawnSync(
+    const proc = Bun.spawn(
       ["bash", "-lc", "ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -6"],
       { stdout: "pipe", stderr: "ignore" }
     );
-    if (r.exitCode === 0) return r.stdout.toString().trim().replace(/\n/g, " | ");
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    if (code === 0) return out.trim().replace(/\n/g, " | ");
   } catch {
     /* ignore */
   }
@@ -169,8 +172,10 @@ export function startResourceLogger(dataDir: string, mode: string): ResourceLogg
   let prevSys = os.cpus();
   const startUptime = process.uptime();
 
-  const tick = () => {
-    if (stopped) return;
+  let sampling = false;
+  const tick = async () => {
+    if (stopped || sampling) return; // don't overlap while awaiting async probes
+    sampling = true;
     try {
       sample++;
       const mem = process.memoryUsage();
@@ -201,7 +206,7 @@ export function startResourceLogger(dataDir: string, mode: string): ResourceLogg
       const totalMemMB = mb(os.totalmem());
       const rssMB = mb(mem.rss);
 
-      const gpu = sample % GPU_EVERY === 0 ? readGpu() : "-";
+      const gpu = sample % GPU_EVERY === 0 ? await readGpu() : "-";
 
       const warn =
         rssMB > 2048 || maxLag > 1000 || diskAvailMB < 1024 || sys.pct > 95;
@@ -213,10 +218,12 @@ export function startResourceLogger(dataDir: string, mode: string): ResourceLogg
         `mem=${freeMB}/${totalMemMB}MB disk=${disk} fd=${readFdCount()} ` +
         `db=${dbMB}MB wal=${walMB}MB arch=${archMB}MB gpu=${gpu}`;
       write(line);
-      if (warn) write(`[DIAG][WARN-PROCS] top: ${topProcs()}`);
+      if (warn) write(`[DIAG][WARN-PROCS] top: ${await topProcs()}`);
       maxLag = 0;
     } catch (err) {
       write(`[DIAG] sample error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      sampling = false;
     }
   };
 

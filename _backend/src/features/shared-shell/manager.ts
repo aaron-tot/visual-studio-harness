@@ -8,6 +8,7 @@ import { validateSnapshot, fetchHostSnapshot, formatShellOutput } from "./snapsh
 import type { ShellOutputOptions } from "./snapshot";
 import { runShellCommandOn, runShellCommandResultOn } from "./command";
 import type { ShellCommandResult, ShellCommandResultWithExit } from "./command";
+import { buildPtySpawnOptions } from "./pty-env";
 export type { ShellCommandResult, ShellCommandResultWithExit, ShellOutputOptions };
 
 const OUTPUT_MAX_BYTES = 2 * 1024 * 1024; // rolling buffer cap
@@ -141,7 +142,9 @@ export async function createShell(opts: {
   sessionMap.set(id, shellsById.get(id)!);
   shellsBySession.set(sessionId, sessionMap);
 
-  ptyHost.create(id, { shell: "/bin/bash", args: ["-l"], cwd, cols: 80, rows: 24 });
+  // Neutralize auto-pagers/interactive prompts so a rolling command can never
+  // hijack the persistent shell (see pty-env.ts).
+  ptyHost.create(id, buildPtySpawnOptions(cwd));
 
   emitCreated(shell);
   return shell;

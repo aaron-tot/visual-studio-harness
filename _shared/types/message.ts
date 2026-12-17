@@ -82,6 +82,12 @@ export interface Message {
   contextTokens?: { used: number; max: number };
   /** True for summary-turn messages (summarization prompt user + result assistant). */
   isSummary?: boolean;
+  /**
+   * True for the user message of an auto-continue turn (a nudge prompt injected
+   * by the auto-continue loop). The turn is a real part of model context; the
+   * chat hides its bubble when `autoContinueHideFromChat` is enabled.
+   */
+  isAutoContinue?: boolean;
   /** For summaries: the covered range's last turn (also the circle anchor / turnId). */
   summaryEndTurn?: number;
   /** For summaries: the covered range's first turn. */

@@ -19,6 +19,7 @@ export const turnChatCols = {
   id: turns.id,
   turnNumber: turns.turnNumber,
   kind: turns.kind,
+  origin: turns.origin,
   status: turns.status,
   success: turns.success,
   userContent: turns.userContent,
@@ -352,6 +353,7 @@ export function projectTurnRows(
       content: t.userContent,
       timestamp: t.userTimestamp,
       turnId: o.turnId,
+      ...(t.origin === "auto_continue" ? { isAutoContinue: true } : {}),
       agentName: t.agentName ?? undefined,
     });
 

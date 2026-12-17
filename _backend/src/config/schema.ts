@@ -229,6 +229,8 @@ export const ConfigFileSchema = z.object({
   autoContinueOnThinkingEndWindowUnit: z.enum(["seconds", "minutes", "hours"]).default("minutes"),
   autoContinueOnToolEndPrompt: z.string().default("<system>It was detected that you ended on a tool call without sending a final response. Did you finish your task? Check the previous messages and any active TODO list. If you're done, update the TODO list to reflect that and inform the user. If not, update the TODO list if needed, then continue working from the next relevant task.</system>"),
   autoContinueOnThinkingEndPrompt: z.string().default("<system>It was detected that you ended on a reasoning block without sending a final response. Did you finish your task? Check the previous messages and any active TODO list. If you're done, update the TODO list to reflect that and inform the user. If not, update the TODO list if needed, then continue working from the next relevant task.</system>"),
+  /** Hide the auto-continue nudge prompts from the chat transcript (model still receives them). */
+  autoContinueHideFromChat: z.boolean().default(false),
   keybindings: z.record(z.string()).default({}).optional(),
   testModels: z.record(z.object({
     tokensPerSecond: z.number().int().min(0).default(250),

@@ -40,9 +40,42 @@ function isRealNode(bin: string): boolean {
   }
 }
 
-function findNode(): string {
+/**
+ * True if `bin` can actually load the node-pty native addon when modules are
+ * resolved from `hostDir`.
+ *
+ * A Node upgrade changes NODE_MODULE_VERSION. A binary whose ABI does not match
+ * the compiled addon throws ERR_DLOPEN_FAILED on `require("node-pty")`, which
+ * kills the PTY host at startup — and because the host is spawned in the
+ * background, every shell call then hangs until timeout with empty output.
+ * Checking the addon here keeps an incompatible node from ever being chosen.
+ */
+function canLoadNodePty(bin: string, hostDir: string): boolean {
+  try {
+    const probe = Bun.spawnSync([bin, "-e", "require('node-pty')"], {
+      cwd: hostDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return probe.exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** First candidate that is a real Node build AND can load node-pty from `hostDir`. */
+export function selectNodeBin(hostDir: string, candidates: string[]): string | null {
+  for (const bin of candidates) {
+    if (isRealNode(bin) && canLoadNodePty(bin, hostDir)) return bin;
+  }
+  return null;
+}
+
+/** Ordered node candidates: NODE_BIN, then nvm (newest first), then PATH. */
+function nodeCandidates(): string[] {
+  const out: string[] = [];
   const fromEnv = process.env.NODE_BIN;
-  if (fromEnv && isRealNode(fromEnv)) return fromEnv;
+  if (fromEnv) out.push(fromEnv);
 
   // Prefer a real Node from nvm before trusting PATH/Bun.which — under Bun, PATH
   // can contain Bun's own `node` shim (`/tmp/bun-node-*/node`) which is actually
@@ -57,10 +90,7 @@ function findNode(): string {
         .filter(Boolean)
         .sort()
         .reverse();
-      for (const v of versions) {
-        const bin = join(nvm, v, "bin", "node");
-        if (isRealNode(bin)) return bin;
-      }
+      for (const v of versions) out.push(join(nvm, v, "bin", "node"));
     } catch {
       /* no nvm dir */
     }
@@ -69,10 +99,21 @@ function findNode(): string {
   // Fall back to name lookup, still requiring a REAL node.
   for (const name of ["node", "nodejs"]) {
     const p = Bun.which(name);
-    if (p && isRealNode(p)) return p;
+    if (p) out.push(p);
   }
+  return out;
+}
 
-  throw new Error("shared-shell: could not locate a real node binary (set NODE_BIN)");
+function findNode(hostDir: string): string {
+  const candidates = nodeCandidates();
+  const bin = selectNodeBin(hostDir, candidates);
+  if (bin) return bin;
+  throw new Error(
+    "shared-shell: no node binary can load the node-pty native addon " +
+      "(ABI mismatch after a Node upgrade?). Tried: " +
+      `${candidates.join(", ") || "<none>"}. ` +
+      "Run `npm rebuild node-pty` or set NODE_BIN to a compatible node.",
+  );
 }
 
 /**
@@ -131,8 +172,11 @@ class PtyHostClient extends EventEmitter {
 
   async connect(): Promise<void> {
     if (this.child) return;
-    const nodeBin = findNode();
+    // Resolve the host script first: node-pty must be probed from the directory
+    // the host will resolve modules from (repo node_modules in dev, the
+    // materialized pty-runtime tree in a compiled binary).
     const host = await hostPath();
+    const nodeBin = findNode(dirname(host));
     const proc = Bun.spawn([nodeBin, host], {
       stdout: "pipe",
       stderr: "pipe",

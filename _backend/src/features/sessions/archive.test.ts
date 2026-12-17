@@ -171,12 +171,12 @@ describe("migrateArchivedSessions", () => {
     });
   });
 
-  test("when rows are moved, the live DB is compacted (freelist cleared, file shrinks)", () => {
+  test("boot migration never rewrites the live DB — freed pages stay on the freelist", () => {
     const livePath = liveDbPath(dataDir);
     const live = new Database(livePath);
     try {
       // Grow live rows referenced ONLY by the archived session, so the migration
-      // deletes them -> large freelist.
+      // deletes them -> freelist pages.
       const snap = ensurePromptSnapshot("big-" + "a".repeat(1_000_000), dataDir);
       seedSession("MIG3", { title: "Archived with blobs" });
       const t = seedTurn("MIG3", 1);
@@ -190,13 +190,16 @@ describe("migrateArchivedSessions", () => {
 
     expect(result.moved).toBeGreaterThanOrEqual(1);
     expect(result.failed).toEqual([]);
-    expect(result.compacted).toBeDefined();
 
-    // Freelist is fully cleared post-compaction.
     const check = new Database(livePath);
     try {
+      // Pages are kept for reuse instead of being vacuumed away: a full VACUUM
+      // of a multi-GB live DB costs minutes of boot time for a space-only gain.
       const fl = check.query("PRAGMA freelist_count").get() as { freelist_count: number };
-      expect(fl.freelist_count).toBe(0);
+      expect(fl.freelist_count).toBeGreaterThan(0);
+      // And the boot path must not convert the DB behind the user's back.
+      const mode = check.query("PRAGMA auto_vacuum").get() as { auto_vacuum: number };
+      expect(mode.auto_vacuum).toBe(0);
     } finally {
       check.close();
     }

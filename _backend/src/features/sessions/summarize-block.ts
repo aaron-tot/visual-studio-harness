@@ -22,6 +22,7 @@ import { insertSubagentSpawn } from "../subagents/db";
 import { createSession, markSummaryTurnError, insertSummaryRange, getSummaryRangeByRange } from "./db";
 import { getNextTurnNumber, createTurn, createStep, finalizeStep } from "../chat/db-trace";
 import { runSummarizer, readSummarizationPrompt, splitModelRef } from "./summarizer";
+import { compactionLog } from "../chat/compaction-log";
 import { cloneRangeTurnsToChild } from "../chat/summary-clone";
 import { sendSessionStateToSession } from "./view-tracker";
 
@@ -43,6 +44,12 @@ export interface SummaryBlockInput {
   priorTurns?: { role: "user" | "assistant"; content: string }[];
   /** Corresponding clone groups for priorTurns (displayed in the child). */
   priorTurnGroups?: { userContent: string; assistantContents: string[] }[];
+  /**
+   * The user message that triggered this compaction (auto path only), built via
+   * buildUpcomingUserMessage. Appended LAST — after the covered range — and
+   * cloned into the child so its real input stays inspectable.
+   */
+  latestUserMessage?: { role: "user" | "assistant"; content: string } | null;
   modelRef: string | null;
   fallbackModelRef?: string | null;
   promptMd?: string | null;
@@ -68,6 +75,7 @@ export async function runSummaryBlock(input: SummaryBlockInput): Promise<BlockSu
     dataDir, sessionId, workspaceRoot, startTurn, endTurn,
     rangeTurns, rangeGroups, priorSummary, priorCloneGroup,
     modelRef, fallbackModelRef, promptMd, initiator, prevRangeId, priorTurns, priorTurnGroups,
+    latestUserMessage,
   } = input;
 
   const parsedRef = splitModelRef(modelRef);
@@ -97,7 +105,11 @@ export async function runSummaryBlock(input: SummaryBlockInput): Promise<BlockSu
     dataDir,
   );
 
-  const seedGroups = [...(priorTurnGroups ?? []), ...rangeGroups];
+  const seedGroups = [
+    ...(priorTurnGroups ?? []),
+    ...rangeGroups,
+    ...(latestUserMessage ? [{ userContent: latestUserMessage.content, assistantContents: [] }] : []),
+  ];
   cloneRangeTurnsToChild(dataDir, childSessionId, seedGroups, now, priorCloneGroup ?? null);
 
   const childTurnNumber = getNextTurnNumber(childSessionId, dataDir);
@@ -140,6 +152,8 @@ export async function runSummaryBlock(input: SummaryBlockInput): Promise<BlockSu
     ...(priorTurns ?? []),
     ...(priorSummary ? [{ role: "user" as const, content: `Previous summary:\n${priorSummary}` } as const] : []),
     ...rangeTurns,
+    // Upcoming (not-yet-answered) user message — LAST, after the covered range.
+    ...(latestUserMessage ? [latestUserMessage] : []),
   ];
   const startedMs = Date.now();
   let lastChildPush = 0;
@@ -150,6 +164,15 @@ export async function runSummaryBlock(input: SummaryBlockInput): Promise<BlockSu
     try { sendSessionStateToSession(childSessionId); } catch { /* ignore */ }
   };
 
+  compactionLog("block: summarize", {
+    session: sessionId,
+    range: `${startTurn}-${endTurn}`,
+    provider: providerName,
+    model: modelName,
+    messages: messages.length,
+    initiator,
+  });
+
   let result: { text: string; usage: { inputTokens: number; outputTokens: number; totalTokens: number; reasoningTokens?: number } | null };
   try {
     result = await runSummarizer(dataDir, {
@@ -157,6 +180,13 @@ export async function runSummaryBlock(input: SummaryBlockInput): Promise<BlockSu
       onStream: ({ type, text }) => { childWriter.writeDelta(type, text, childPartSeq++); pushChildThrottled(); },
     });
   } catch (err) {
+    compactionLog("block: summarize FAILED", {
+      session: sessionId,
+      range: `${startTurn}-${endTurn}`,
+      provider: providerName,
+      model: modelName,
+      error: err instanceof Error ? err.message : String(err),
+    });
     childWriter.closeOpen();
     db.update(turns).set({ status: "error", success: false, finishReason: "error", durationMs: Math.max(0, Date.now() - startedMs), completedAt: new Date().toISOString(), errorMessage: err instanceof Error ? err.message : String(err) }).where(eq(turns.id, childTurnId)).run();
     db.update(steps).set({ status: "error", finishReason: "error", completedAt: new Date().toISOString() }).where(eq(steps.id, childStepId)).run();

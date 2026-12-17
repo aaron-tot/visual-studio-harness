@@ -6,6 +6,7 @@ import type {
   SessionKind,
   SessionMeta,
   ThinkingEffort,
+  TurnOrigin,
 } from "../../../../_shared/types";
 import type { HookSource, HookContext } from "../hooks/types";
 import type { LlmErrorInfo } from "../../llm/errors";
@@ -34,6 +35,8 @@ export interface TurnInput {
   modelName?: string;
   thinkingEffort?: ThinkingEffort;
   noSystemPrompt?: boolean;
+  /** Who authored `content`. Auto-continue nudges set 'auto_continue'. */
+  origin?: TurnOrigin;
   excludeTools?: string[];
   createMeta?: TurnCreateMeta;
   contextFirstTurnNumber?: number | null;

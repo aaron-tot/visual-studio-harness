@@ -1,10 +1,16 @@
-import { describe, expect, test, beforeAll, afterAll } from "bun:test";
+import { describe, expect, test, beforeAll, afterAll, afterEach } from "bun:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { isPendingAutoCompaction, AutoCompactionBlockedError, getLastContextTokenUsage, validModelRefParts } from "./auto-compaction";
+import {
+  isPendingAutoCompaction,
+  AutoCompactionBlockedError,
+  getLastContextTokenUsage,
+  validModelRefParts,
+  resolveEffectiveAutoConfig,
+} from "./auto-compaction";
 import { getDbForDataDir } from "../../db/client";
-import { createSession } from "../sessions/db";
+import { createSession, setSessionModelConfigJson } from "../sessions/db";
 import { createTurn, createStep, finalizeStep, finalizeTurnTrace } from "./db-trace";
 
 const SESSION_ID = "test-auto-compaction";
@@ -115,6 +121,47 @@ describe("isPendingAutoCompaction", () => {
 
   test("summary that ends before the last live turn is still pending", () => {
     expect(isPendingAutoCompaction({ ...base, latestSummaryEndTurn: 4 })).toBe(true);
+  });
+});
+
+describe("resolveEffectiveAutoConfig — summarizeIncludeLatestUserMessage", () => {
+  const writeGlobal = async (global: Record<string, unknown>) => {
+    await writeFile(join(dataDir, "context-config.json"), JSON.stringify({ global }));
+  };
+
+  afterEach(async () => {
+    await writeGlobal({ mode: "fixed", autoCompactionEnabled: true, autoCompactionTriggerTokens: 250000 });
+    setSessionModelConfigJson(SESSION_ID, "", dataDir);
+  });
+
+  test("defaults to true when a legacy config has no such key", async () => {
+    await writeGlobal({ mode: "fixed", autoCompactionEnabled: true, autoCompactionTriggerTokens: 250000 });
+    expect(resolveEffectiveAutoConfig(SESSION_ID, dataDir).includeLatestUserMessage).toBe(true);
+  });
+
+  test("honors an explicit false at the global scope", async () => {
+    await writeGlobal({ mode: "fixed", summarizeIncludeLatestUserMessage: false });
+    expect(resolveEffectiveAutoConfig(SESSION_ID, dataDir).includeLatestUserMessage).toBe(false);
+  });
+
+  test("session scope wins when its override is enabled", async () => {
+    await writeGlobal({ mode: "fixed", summarizeIncludeLatestUserMessage: true });
+    setSessionModelConfigJson(
+      SESSION_ID,
+      JSON.stringify({ context: { enabled: true, summarizeIncludeLatestUserMessage: false } }),
+      dataDir,
+    );
+    expect(resolveEffectiveAutoConfig(SESSION_ID, dataDir).includeLatestUserMessage).toBe(false);
+  });
+
+  test("a disabled session scope does not contribute", async () => {
+    await writeGlobal({ mode: "fixed", summarizeIncludeLatestUserMessage: true });
+    setSessionModelConfigJson(
+      SESSION_ID,
+      JSON.stringify({ context: { enabled: false, summarizeIncludeLatestUserMessage: false } }),
+      dataDir,
+    );
+    expect(resolveEffectiveAutoConfig(SESSION_ID, dataDir).includeLatestUserMessage).toBe(true);
   });
 });
 

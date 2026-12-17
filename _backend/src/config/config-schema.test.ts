@@ -21,6 +21,18 @@ describe("legacy config compatibility (2026-12-08 incident)", () => {
     expect(parsed.dictation).toEqual(DEFAULT_DICTATION);
   });
 
+  test("a config without autoContinueHideFromChat loads with it disabled", () => {
+    const raw = JSON.parse(LEGACY_FIXTURE);
+    expect(raw.autoContinueHideFromChat).toBeUndefined();
+    const parsed = ConfigFileSchema.parse(raw);
+    expect(parsed.autoContinueHideFromChat).toBe(false);
+  });
+
+  test("autoContinueHideFromChat round-trips when explicitly enabled", () => {
+    const parsed = ConfigFileSchema.parse({ providers: [], autoContinueHideFromChat: true });
+    expect(parsed.autoContinueHideFromChat).toBe(true);
+  });
+
   test("a null dictation block is treated as unset, not a fatal error", () => {
     const parsed = ConfigFileSchema.parse({ providers: [], dictation: null });
     expect(parsed.dictation).toEqual(DEFAULT_DICTATION);

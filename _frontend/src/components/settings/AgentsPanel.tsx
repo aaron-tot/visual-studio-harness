@@ -2,14 +2,11 @@ import { useState, useEffect } from "react";
 import { FileText, Plus, Undo2 } from "lucide-react";
 import type { AgentSettings, AgentMdConfig } from "../../../../_shared/types";
 import { useConfigStore } from "../../stores/config";
+import { applyRenamedAgent, applySavedAgent, defaultAgentSettings } from "./agent-store-sync";
 import { AgentRuntimeEditor } from "./AgentRuntimeEditor";
 import { listAgents, putAgent, deleteAgent, getMdsScopePaths, getMdsAgentsPaths } from "../../lib/api";
 import type { AgentFile, ScopeItem } from "../../lib/api";
 import { useSessionStore } from "../../stores/sessions";
-
-function defaultAgentSettings(): AgentSettings {
-  return { skillMds: [] };
-}
 
 export function AgentsPanel() {
   const { config, update } = useConfigStore();
@@ -73,9 +70,10 @@ export function AgentsPanel() {
   };
 
   const currentAgent = findSettings(selectedKey);
-
   const saveAgent = async (key: string, settings: AgentSettings) => {
     await putAgent(key, settings);
+    const store = useConfigStore.getState();
+    applySavedAgent(() => useConfigStore.getState().config, store.setConfig, key, settings);
     void loadAgents();
   };
 
@@ -84,6 +82,8 @@ export function AgentsPanel() {
     const settings = findSettings(oldKey);
     await putAgent(newKey, settings);
     await deleteAgent(oldKey);
+    const store = useConfigStore.getState();
+    await applyRenamedAgent(() => useConfigStore.getState().config, store.setConfig, update, oldKey, newKey, settings);
     setSelectedKey(newKey);
     void loadAgents();
   };

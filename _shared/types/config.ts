@@ -320,6 +320,11 @@ export interface ConfigFile {
   autoContinueOnThinkingEndWindowValue?: number;
   autoContinueOnThinkingEndWindowUnit?: "seconds" | "minutes" | "hours";
   autoContinueOnThinkingEndPrompt?: string;
+  /**
+   * When true, auto-continue nudge prompts are not rendered as chat bubbles.
+   * The turns are still persisted and included in model context.
+   */
+  autoContinueHideFromChat?: boolean;
   headless?: boolean;
   /** Local speech-to-text (the `vox serve` engine). Required, no defaults. */
   dictation: DictationConfig;

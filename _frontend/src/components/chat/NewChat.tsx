@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { ChevronDown, ChevronLeft, Send, Square, FolderOpen, ArrowUpToLine, Home, Copy, Check, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, Send, Square, FolderOpen, ArrowUpToLine, Home, Copy, Check, Loader2, Rocket } from "lucide-react";
 
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useConfigStore } from "../../stores/config";
@@ -32,6 +32,7 @@ import { SlotWaitingBanner } from "../tools/SlotWaitingBanner";
 import { AgentChangeDock } from "../tools/AgentChangeDock";
 import type { SessionConfig, ThinkingEffort } from "../../../../_shared/types";
 import { resolveNewChatConfig } from "./new-chat-defaults";
+import { APPROVAL_MESSAGE, sendApproval } from "../../features/chat/approval-message";
 import {
   triggerPill,
   dropdownPanel,
@@ -44,6 +45,7 @@ import {
   cardToolbar,
   chatTextarea,
   sendButton,
+  approveButton,
   stopButton,
   stopButtonStopping,
   dotGrid,
@@ -527,6 +529,15 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
     inputRef.current?.focus();
   }, [sendMessage, currentConfig]);
 
+  const handleApprove = useCallback(() => {
+    if (turnActive) return;
+    if (!currentConfig.providerName || !currentConfig.modelName) {
+      setModelError(true);
+      return;
+    }
+    sendApproval(sendMessage, currentConfig);
+  }, [sendMessage, currentConfig, turnActive]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey && !e.altKey) { e.preventDefault(); handleSubmit(); }
   };
@@ -628,6 +639,17 @@ export function NewChat({ agents, selectedAgent, setSelectedAgent, setCfgOpen }:
         ><Send size={14} /></button>
       ) : (
         <button data-testid="send" type="button" disabled={!stagedChatInput.trim()} onClick={handleSubmit} className={sendButton}><Send size={14} /></button>
+      )}
+      {inSession && (
+        <button
+          data-testid="approve"
+          type="button"
+          title={APPROVAL_MESSAGE}
+          aria-label={APPROVAL_MESSAGE}
+          disabled={turnActive}
+          onClick={handleApprove}
+          className={approveButton}
+        ><Rocket size={14} /></button>
       )}
       {dictationEnabled && <DictateButton controller={dictation} large={isEmptyComposer} />}
       </div>

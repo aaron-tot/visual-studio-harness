@@ -60,6 +60,7 @@ import {
   persistRetryLogPart,
 } from "../db-trace";
 import { maybeAutoCompact } from "../auto-compaction";
+import { compactionLog } from "../compaction-log";
 import { getModelPricing } from "../../pricing/models-dev";
 import { computeCostUsd } from "../../../../../_shared/types/config";
 import { resolveContextTurnIds } from "../project-chat";
@@ -177,7 +178,19 @@ export async function runTurn(
   // propagates (no catch here) → the send is blocked, no turn is created, and the
   // user message is not consumed, so the user can simply retry.
   if (!isNew) {
-    await maybeAutoCompact(sessionId, dataDir ?? "", workspaceRoot ?? undefined);
+    try {
+      await maybeAutoCompact(sessionId, dataDir ?? "", workspaceRoot ?? undefined, content);
+    } catch (err) {
+      // Compaction runs BEFORE this function's turn try/catch (it must run before
+      // the new turn row exists), so its failure never reached the turn logger and
+      // only surfaced as a socket error. Log it, then rethrow to keep the send
+      // blocked.
+      compactionLog("turn blocked by compaction failure", {
+        session: sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
   }
 
   hookCtx = withHookContext(hookCtx, {
@@ -202,6 +215,7 @@ export async function runTurn(
     maxSteps: runtime.maxSteps,
     temperature: runtime.temperature,
     thinkingEffort: runtime.thinkingEffort,
+    ...(input.origin ? { origin: input.origin } : {}),
   }, dataDir);
 
   // ── Turn-start pricing fetch ──────────────────────────────────────

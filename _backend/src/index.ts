@@ -55,6 +55,7 @@ import { abortOrphanedStreamingTurns } from "./features/chat/db-trace";
 import { migrateArchivedSessions } from "./features/sessions/archive";
 import { startResourceLogger } from "./features/diagnostics/resource-logger";
 import { releaseMemory } from "./utils/memory";
+import { formatDuration } from "./utils/duration";
 import { reindexWorkerPayload, runReindexWorker } from "./core/workspaceGraph/indexer/reindex-isolated";
 
 import { ensureGlobalSystemPromptFile } from "./agent/system-prompt";
@@ -579,11 +580,12 @@ async function main() {
   // sibling archive DB so the live DB every navigation path hits only holds
   // live (non-archived) data. Idempotent — no-ops when nothing is archived.
   try {
+    // Logs its own per-phase durations and summary; only failures need the caller.
     const archivedResult = migrateArchivedSessions(DATA_DIR);
-    if (archivedResult.moved > 0 || archivedResult.failed.length > 0) {
-      console.log(
-        `[archive] migration: moved ${archivedResult.moved} session(s), failed ${archivedResult.failed.length}`,
-        archivedResult.failed.length > 0 ? archivedResult.failed : ""
+    if (archivedResult.failed.length > 0) {
+      console.error(
+        `[archive] ${archivedResult.failed.length} session(s) still in the live DB:`,
+        archivedResult.failed
       );
     }
   } catch (err) {
@@ -594,6 +596,7 @@ async function main() {
     await app.listen({ port: PORT, host: "0.0.0.0" });
     console.log(`Backend running in ${MODE} mode on port ${PORT}`);
     console.log(`Data directory: ${DATA_DIR}`);
+    console.log(`[startup] ready in ${formatDuration(Date.now() - STARTED_AT)}`);
     if (MODE === "prod") {
       console.log(`Open http://localhost:${PORT}`);
       if (!currentConfig.headless && process.env.VSH_HEADLESS !== "1") {

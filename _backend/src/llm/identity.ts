@@ -4,6 +4,13 @@ export const APP_SLUG = "visual-studio-harness";
 export const APP_TITLE = "Visual Studio Harness";
 export const APP_HOMEPAGE = "https://github.com/aaron-tot/visual-studio-harness";
 
+/**
+ * OpenCode Console (Go/Zen) routes and caches per conversation on this header.
+ * Requests without a recognized session header are rejected with
+ * `400 MissingSessionID`. `x-session-affinity` alone is NOT accepted.
+ */
+export const OPENCODE_SESSION_HEADER = "x-opencode-session";
+
 let cachedVersion: string | undefined;
 
 function loadVersion(): string {
@@ -33,6 +40,7 @@ export function identityHeaders(input: {
   if (input.sessionId) {
     headers["X-Session-Id"] = input.sessionId;
     headers["x-session-affinity"] = input.sessionId;
+    headers[OPENCODE_SESSION_HEADER] = input.sessionId;
   }
   if (input.parentSessionId) {
     headers["x-parent-session-id"] = input.parentSessionId;

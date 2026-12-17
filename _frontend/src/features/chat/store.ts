@@ -386,8 +386,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch { /* ignore */ }
   },
 
-  sendMessage: (content, config: SessionConfig) => {
+  sendMessage: (content, config: SessionConfig, options) => {
     const { sessionId, messages, workspaceRoot } = get();
+    const preserveDraft = options?.preserveDraft === true;
     // We are starting a live, client-initiated turn. Any in-flight
     // "awaiting session state" rehydration buffer (from a prior load or
     // reconnect) must be cleared so this turn's token/done events are
@@ -411,15 +412,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       _pendingModelName: config.modelName,
       _pendingProviderName: config.providerName,
       streamingStartTime: startTime,
-      stagedChatInput: "",
+      ...(preserveDraft ? {} : { stagedChatInput: "" }),
     });
-    // Clear persisted draft for this session (or new chat)
-    if (sessionId) {
-      clearDraftSaveTimeout();
-      putSessionDraftInput(sessionId, "").catch((err) => console.error("[draft] clear failed:", err));
-    } else {
-      // No session yet — clear new chat draft from localStorage
-      try { localStorage.removeItem(NEW_CHAT_DRAFT_KEY); } catch { /* ignore */ }
+    // Clear persisted draft for this session (or new chat) unless the caller
+    // wants the composer untouched (e.g. the approval button).
+    if (!preserveDraft) {
+      if (sessionId) {
+        clearDraftSaveTimeout();
+        putSessionDraftInput(sessionId, "").catch((err) => console.error("[draft] clear failed:", err));
+      } else {
+        // No session yet — clear new chat draft from localStorage
+        try { localStorage.removeItem(NEW_CHAT_DRAFT_KEY); } catch { /* ignore */ }
+      }
     }
     chatDebug("store", "sendMessage -> streaming=true", { sessionId, agentName: config.agentName });
     touchStreamTimeout();

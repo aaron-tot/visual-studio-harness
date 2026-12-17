@@ -13,6 +13,20 @@ Scope: Full-stack (Bun backend + Svelte/Solid frontend, SQLite via Drizzle ORM)
 
 ---
 
+## Status update — 2026-12-04 (verified against current code)
+
+Several items below are **already resolved** in the current codebase and must not be re-worked:
+- **L1** `cancelPermissionsForSession` now checks `owningSessionId` — fixed.
+- **L2** `toolContinueAttempts` / `thinkingContinueAttempts` are cleared in `ws-chat.ts` `finally` / `catch` — adequate.
+- **L4** raw capture buffer is capped at 500 KB (`features/chat/raw-capture-fetch.ts`) — fixed.
+- **L5** `HookBus.off()` deletes empty handler keys (`features/hooks/bus.ts`) — verify module callers invoke `off()`.
+- **L7** `McpManager.reconfigure` awaits `client.disconnect()` before replacing a server — fixed.
+- **P1** streaming token writes are debounced (50 ms coalescing) in `features/chat/persist-stream.ts` — no longer per-token.
+
+Watcher-path reindex isolation, reconcile backoff, log mirror rotation, and async diagnostics were fixed under design `freeze-resilience-fixes` (2026-12-04).
+
+---
+
 ## 1. Performance Issues
 
 ### 🔴 P1 — Per-token SQLite writes in stream hot loop

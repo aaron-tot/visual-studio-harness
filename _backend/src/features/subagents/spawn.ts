@@ -250,6 +250,7 @@ export async function runSubagentTurn(
             content,
             sessionId: childId,
             workspaceRoot: ctx.workspaceRoot,
+            origin: "auto_continue",
             excludeTools: ["task"],
           },
           {

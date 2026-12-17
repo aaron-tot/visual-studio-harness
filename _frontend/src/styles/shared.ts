@@ -75,6 +75,12 @@ export const sendButton =
   "text-zinc-500 hover:text-zinc-300 transition-all duration-200 hover:scale-105 active:scale-95 " +
   "disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-zinc-500 disabled:hover:scale-100";
 
+/** Approval send button (sends the fixed commit/push/deploy approval) */
+export const approveButton =
+  "shrink-0 mb-[7px] p-2 rounded-xl bg-transparent hover:bg-emerald-500/10 " +
+  "text-emerald-500 hover:text-emerald-300 transition-all duration-200 hover:scale-105 active:scale-95 " +
+  "disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-emerald-500 disabled:hover:scale-100";
+
 /** Stop streaming button */
 export const stopButton =
   "shrink-0 mb-[7px] p-2 rounded-xl bg-red-600/60 hover:bg-red-500 text-white transition-all active:scale-95";

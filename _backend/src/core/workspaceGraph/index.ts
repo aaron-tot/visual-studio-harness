@@ -12,6 +12,20 @@ import { createManifestApi } from "./api/manifest";
 import { startWorkspaceWatcher, type WorkspaceWatcherHandle } from "./watcher/watch";
 import type { WorkspaceFsEvent } from "./watcher/events";
 
+/**
+ * Batch size at which a watcher-triggered reindex is pushed to the isolated
+ * child process instead of running inline. A large batch builds a multi-GB
+ * ts-morph AST working-set; Bun/mimalloc does NOT return those pages to the OS,
+ * so parsing it in the main process permanently inflates RSS (documented freeze
+ * cause — see ./indexer/reindex-isolated.ts). Small per-save batches stay
+ * inline for responsiveness. Override with VSH_WATCHER_ISOLATE_THRESHOLD.
+ */
+const DEFAULT_WATCHER_ISOLATE_THRESHOLD = 50;
+const WATCHER_ISOLATE_THRESHOLD = (() => {
+  const raw = Number(process.env.VSH_WATCHER_ISOLATE_THRESHOLD);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_WATCHER_ISOLATE_THRESHOLD;
+})();
+
 export async function createWorkspaceGraphService(
   input: WorkspaceGraphServiceInput
 ): Promise<WorkspaceGraphService> {
@@ -175,12 +189,13 @@ async function processWatcherBatch(
 
   if (changedPaths.length === 0) return;
 
-  const report = await reindexWorkspace({
-    workspaceRoot,
-    dbPath,
-    mode: "startup",
-    changedPaths,
-  });
+  // Large batches (branch switch, mass agent edits, build output) → isolated
+  // child so its multi-GB working-set is reclaimed by the OS on exit. Small
+  // batches → inline for low per-save latency. See design freeze-resilience-fixes (F1).
+  const report =
+    changedPaths.length >= WATCHER_ISOLATE_THRESHOLD
+      ? await reindexWorkspaceIsolated({ workspaceRoot, dbPath, mode: "startup", changedPaths })
+      : await reindexWorkspace({ workspaceRoot, dbPath, mode: "startup", changedPaths });
 
   if (report.reindexedPaths.length > 0) {
     console.log(`[workspace-graph] watcher batch: ${report.reindexedPaths.length} file(s) updated`);

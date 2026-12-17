@@ -65,9 +65,61 @@ describe("pricing: models-dev", () => {
       expect(resolveModelsDevProviderId(p, testCatalog)).toBe("openrouter");
     });
 
-    it("does NOT match by display name alone (no URL fallback)", () => {
-      const p = { ...mockProvider, displayName: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1/notcanonical" };
+    it("does NOT match arbitrary display names by name alone", () => {
+      const p = { ...mockProvider, displayName: "My Fancy Provider", baseUrl: "https://example.com/v1" };
       expect(resolveModelsDevProviderId(p, testCatalog)).toBeNull();
+    });
+
+    // models.dev renamed the OpenCode endpoints from /zen/... to /inference/...
+    // (and /inference/openai/..., /inference/go/openai/...). VSH still ships the
+    // /zen/ base URLs, so both spellings must resolve to the same provider id.
+    describe("URL family match (/zen/ vs /inference/)", () => {
+      const inferenceCatalog: Record<string, unknown> = {
+        opencode: { api: "https://opencode.ai/inference/openai/v1", models: {} },
+        "opencode-go": { api: "https://opencode.ai/inference/go/openai/v1", models: {} },
+        openrouter: { api: "https://openrouter.ai/api/v1", models: {} },
+      };
+
+      it("resolves OpenCode Zen shipped URL against the inference catalog", () => {
+        expect(resolveModelsDevProviderId(mockProvider, inferenceCatalog)).toBe("opencode");
+      });
+
+      it("resolves OpenCode Go shipped URL against the inference catalog", () => {
+        const p = { ...mockProvider, displayName: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1" };
+        expect(resolveModelsDevProviderId(p, inferenceCatalog)).toBe("opencode-go");
+      });
+
+      it("keeps the two OpenCode flavors apart (only /go/ differs)", () => {
+        const zen = { ...mockProvider, baseUrl: "https://opencode.ai/zen/v1" };
+        const go = { ...mockProvider, displayName: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1" };
+        expect([
+          resolveModelsDevProviderId(zen, inferenceCatalog),
+          resolveModelsDevProviderId(go, inferenceCatalog),
+        ]).toEqual(["opencode", "opencode-go"]);
+      });
+
+      it("still resolves the old exact-match catalogs", () => {
+        expect(resolveModelsDevProviderId(mockProvider, testCatalog)).toBe("opencode");
+      });
+
+      it("URL match wins over the builtin name map", () => {
+        const p = { ...mockProvider, displayName: "OpenCode Zen", baseUrl: "https://openrouter.ai/api/v1" };
+        expect(resolveModelsDevProviderId(p, inferenceCatalog)).toBe("openrouter");
+      });
+    });
+
+    describe("builtin display-name map (catalog unavailable)", () => {
+      it("resolves the shipped OpenCode providers without any catalog", () => {
+        expect(resolveModelsDevProviderId(mockProvider)).toBe("opencode");
+        expect(
+          resolveModelsDevProviderId({ ...mockProvider, displayName: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1" }),
+        ).toBe("opencode-go");
+      });
+
+      it("does not hijack a localhost provider (guard stays first)", () => {
+        const p = { ...mockProvider, baseUrl: "http://localhost:11434/v1" };
+        expect(resolveModelsDevProviderId(p)).toBeNull();
+      });
     });
 
     it("returns null for localhost provider", () => {

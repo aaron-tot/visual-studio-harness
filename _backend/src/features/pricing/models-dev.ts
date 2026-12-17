@@ -67,7 +67,40 @@ function normalizeApiUrl(url: string): string {
   return url.trim().replace(/\/+$/, "").toLowerCase();
 }
 
-/** Find the catalog slug whose `api` (base URL) matches the given base URL. */
+/**
+ * Path segments models.dev inserts or renames between releases without changing
+ * which provider the URL points at. It moved OpenCode from `/zen/...` to
+ * `/inference/[...]/openai/...`, so those segments are dropped before comparing.
+ */
+const NON_IDENTIFYING_URL_SEGMENTS = new Set(["zen", "inference", "openai"]);
+
+/**
+ * Identity of a base URL for provider matching: origin + the path with the
+ * non-identifying flavor segments removed. `/zen/v1` and
+ * `/inference/openai/v1` collapse to `https://opencode.ai|v1`, while the Go
+ * flavor stays distinct (`…|go/v1`).
+ */
+function urlMatchKey(baseUrl: string): { origin: string; path: string } | null {
+  try {
+    const u = new URL(baseUrl.trim());
+    const path = u.pathname
+      .split("/")
+      .filter((s) => s && !NON_IDENTIFYING_URL_SEGMENTS.has(s.toLowerCase()))
+      .join("/")
+      .toLowerCase();
+    return { origin: u.origin.toLowerCase(), path };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Find the catalog slug whose `api` (base URL) matches the given base URL.
+ * Pass 1 is exact (cheap, most reliable). Pass 2 tolerates the flavor-segment
+ * renames models.dev ships — without it every OpenCode provider stopped
+ * resolving when the catalog moved to `/inference/...`, which also blocked
+ * auto-compaction (it hard-requires the catalog's context window).
+ */
 function resolveByUrl(catalog: Record<string, unknown>, baseUrl: string): string | null {
   const target = normalizeApiUrl(baseUrl);
   if (!target) return null;
@@ -77,14 +110,45 @@ function resolveByUrl(catalog: Record<string, unknown>, baseUrl: string): string
       return slug;
     }
   }
+  const targetKey = urlMatchKey(baseUrl);
+  if (!targetKey) return null;
+  for (const [slug, entry] of Object.entries(catalog)) {
+    const api = (entry as Record<string, unknown>)?.api;
+    if (typeof api !== "string") continue;
+    const key = urlMatchKey(api);
+    if (key && key.origin === targetKey.origin && key.path === targetKey.path) {
+      return slug;
+    }
+  }
   return null;
 }
 
 /**
+ * Builtin displayName → models.dev provider id for the providers VSH ships.
+ * Last-resort fallback for when the catalog's `api` URLs do not match ours
+ * (they get renamed) or the catalog is unavailable. Only ids verified present
+ * in the live catalog are listed — a user-renamed provider never matches here.
+ */
+const BUILTIN_PROVIDER_IDS: Record<string, string> = {
+  "opencode zen": "opencode",
+  "opencode go": "opencode-go",
+  "openrouter": "openrouter",
+};
+
+/** Look up the builtin models.dev id for a shipped provider display name. */
+function resolveByBuiltinName(displayName: string): string | null {
+  const key = displayName.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(BUILTIN_PROVIDER_IDS, key)
+    ? BUILTIN_PROVIDER_IDS[key]!
+    : null;
+}
+
+/**
  * Resolve the models.dev catalog provider id for a provider config.
- * Priority: explicit `pricingProviderId` → URL match against the catalog's
- * provider `api` (trailing-/ stripped, case-insensitive) → null.
- * The display name is deliberately NOT used (users may name providers anything).
+ * Priority: explicit `pricingProviderId` → exact URL match → URL family match
+ * (tolerates the `/zen/` ↔ `/inference/` renames) → builtin map keyed by the
+ * display names VSH itself ships (OpenCode Zen/Go, OpenRouter) → null.
+ * Arbitrary user-chosen display names are never used for matching.
  */
 export function resolveModelsDevProviderId(
   provider: ProviderConfig,
@@ -96,8 +160,13 @@ export function resolveModelsDevProviderId(
   // Local/self-hosted providers (localhost or test) have no catalog entry
   if (provider.baseUrl.includes("localhost") || provider.test) return null;
 
-  // URL match requires the catalog; without it we cannot resolve.
-  return catalog ? resolveByUrl(catalog, provider.baseUrl) : null;
+  // URL match (exact, then flavor-tolerant) — the most precise signal.
+  const byUrl = catalog ? resolveByUrl(catalog, provider.baseUrl) : null;
+  if (byUrl) return byUrl;
+
+  // Catalog missing, or models.dev renamed the endpoint again: fall back to the
+  // provider ids VSH ships a display name for.
+  return resolveByBuiltinName(provider.displayName);
 }
 
 /** Cache file path for the current mode */
@@ -300,7 +369,7 @@ export async function getModelPricing(
   let key: string | undefined;
   try {
     const catalog = await getCatalog(sourceUrl, ttlMinutes);
-    providerId = provider.pricingProviderId ?? resolveByUrl(catalog, provider.baseUrl);
+    providerId = resolveModelsDevProviderId(provider, catalog);
     if (!providerId) {
       return notFound("Provider not in models.dev catalog (local/self-hosted or unknown)");
     }

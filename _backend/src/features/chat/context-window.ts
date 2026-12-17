@@ -26,6 +26,11 @@ export interface ContextScopeConfig {
    *  include in the summarizer input, in addition to the prior-summary text.
    *  >= 0, default 0. */
   summarizationPriorTurns?: number;
+  /** Include the user message that triggered this auto-compaction in the
+   *  summarizer input (appended last, labelled as the upcoming message), so the
+   *  summary keeps what is relevant to the human's current direction.
+   *  Default true. */
+  summarizeIncludeLatestUserMessage?: boolean;
   enabled?: boolean;
   // "History Included in Context" flags — these control which part types are
   // re-sent from PREVIOUS turns. The current turn always carries everything.

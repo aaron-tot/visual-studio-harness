@@ -1,6 +1,7 @@
 import { eq, and, or, desc, isNull, max, sum, count, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { getDb, getDbForDataDir } from "../../db/client";
+import type { TurnOrigin } from "../../../../_shared/types";
 import {
   sessions,
   turns,
@@ -42,6 +43,7 @@ export function createTurn(
     maxSteps?: number;
     temperature?: number;
     thinkingEffort?: string;
+    origin?: TurnOrigin;
   },
   dataDir?: string,
 ): number {
@@ -61,6 +63,7 @@ export function createTurn(
       maxSteps: opts?.maxSteps ?? null,
       temperature: opts?.temperature ?? null,
       thinkingEffort: opts?.thinkingEffort ?? null,
+      origin: opts?.origin ?? "user",
     })
     .returning({ id: turns.id })
     .get();

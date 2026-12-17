@@ -3,7 +3,7 @@
  * Keeps ws/chat.ts from copy-pasting permission + stream wiring three times.
  */
 import type WebSocket from "ws";
-import type { ConfigFile, MessagePartType } from "../../../../_shared/types";
+import type { ConfigFile, MessagePartType, TurnOrigin } from "../../../../_shared/types";
 import { runTurn } from "./run-turn";
 import type { TurnEvents, TurnResult } from "./types";
 import { sendSessionStateToSession, sendToSession } from "../sessions/view-tracker";
@@ -141,6 +141,8 @@ export async function runContinuationTurn(opts: {
   config: ConfigFile;
   sessionId: string;
   content: string;
+  /** Who authored `content`: the auto-continue loop vs. the user's Continue action. */
+  origin: TurnOrigin;
   agentName?: string;
   /** streamWsHandlers(...) result */
   streamHandlers: Partial<TurnEvents>;
@@ -154,6 +156,7 @@ export async function runContinuationTurn(opts: {
     config,
     sessionId,
     content,
+    origin,
     agentName,
     streamHandlers,
     sessionAborts,
@@ -172,6 +175,7 @@ export async function runContinuationTurn(opts: {
       {
         sessionId,
         content,
+        origin,
         ...(agentName !== undefined ? { agentName } : {}),
         noSystemPrompt: false,
       },

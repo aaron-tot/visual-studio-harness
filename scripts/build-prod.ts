@@ -10,6 +10,11 @@
  * 🚫  FOR AI AGENTS: NEVER run this script. It compiles the standalone binary
  *     and writes to /home/aaron/Desktop/Visual Studio Harness/data/package/.
  *     Only the user should trigger production builds manually via `bun run build`.
+ *
+ * Installer builds (`--type=installer`) allocate a stamped build version
+ * (`<base>.<n>`, counter in PACKAGE_DIR/.installer-build.json) and forward it to
+ * both child builds, so successive installers no longer overwrite each other.
+ * The base version itself is only bumped by .git/hooks/pre-push on push.
  */
 
 import { readdir, readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -17,6 +22,8 @@ import { execSync } from "node:child_process";
 import { join, relative, extname, dirname } from "node:path";
 import { existsSync } from "node:fs";
 import { VERSION } from "../_shared/version";
+import { allocateInstallerVersion, resolvePackageDir } from "./lib/build-version";
+import { exeSuffixForTarget, vec0LibForTarget } from "./lib/build-target";
 
 const ROOT = join(import.meta.dir, ".."); // repoSource/
 const PROJECT = join(ROOT, ".."); // Visual Studio Harness/ (parent — data/ lives here)
@@ -25,7 +32,7 @@ const PROD_DATA = process.env.DATA_DIR
       ? process.env.DATA_DIR
       : join(PROJECT, process.env.DATA_DIR))
   : join(PROJECT, "data", "prod");
-const PACKAGE_DIR = join(PROJECT, "data", "package");
+const PACKAGE_DIR = resolvePackageDir(ROOT);
 const RUNTIME_DATA = process.env.DATA_DIR
   ? (process.env.DATA_DIR.startsWith("/")
       ? process.env.DATA_DIR
@@ -48,7 +55,7 @@ const PTY_RUNTIME_OUT = join(
   "pty-runtime-embed.ts"
 );
 const BINARY_NAME = process.platform === "win32" ? "visual-studio-harness.exe" : "visual-studio-harness";
-const BINARY_OUT = join(process.env.PACKAGE_DIR || PACKAGE_DIR, BINARY_NAME);
+const BINARY_OUT = join(PACKAGE_DIR, BINARY_NAME);
 
 /** Resolve the exact Git commit this build is produced from (for the update indicator). */
 function getBuildCommit(): string {
@@ -264,55 +271,6 @@ async function run(cmd: string[], cwd: string): Promise<void> {
   }
 }
 
-/**
- * Bun appends the executable extension automatically when compiling for a
- * foreign target (e.g. `.exe` for `bun-windows-*`). Return it so file lookups,
- * stale-file cleanup, and logged paths point at the real artifact on disk.
- */
-function exeSuffixForTarget(t: string): string {
-  return t.startsWith("bun-windows") ? ".exe" : "";
-}
-
-/**
- * Map a bun target triple to the sqlite-vec platform package that provides the
- * native vector-search extension, plus the name of the shared lib inside it.
- * The platform packages are installed as siblings of the resolved `sqlite-vec`
- * package, e.g.:
- *   sqlite-vec-linux-x64/vec0.so
- *   sqlite-vec-windows-x64/vec0.dll
- *   sqlite-vec-darwin-arm64/vec0.dylib
- *
- * Returns null when the platform package for this target isn't installed.
- */
-function vec0LibForTarget(
-  vecRoot: string,
-  t: string,
-): { filename: string; path: string; platform: string } | null {
-  const arch = t.includes("arm64") ? "arm64" : "x64";
-  let platform: string;
-  let filename: string;
-  if (t.startsWith("bun-windows")) {
-    platform = `windows-${arch}`;
-    filename = "vec0.dll";
-  } else if (t.startsWith("bun-darwin")) {
-    platform = `darwin-${arch}`;
-    filename = "vec0.dylib";
-  } else {
-    platform = `linux-${arch}`;
-    filename = "vec0.so";
-  }
-  const libPath = join(vecRoot, `sqlite-vec-${platform}`, filename);
-  if (existsSync(libPath)) return { filename, path: libPath, platform };
-
-  // Fall back to a vendored copy so cross-compiles (notably Linux→Windows) work
-  // even when the foreign-platform package isn't materialized by `bun install`
-  // (e.g. vendor/sqlite-vec-windows-x64/vec0.dll for bun-windows-x64 targets).
-  const vendored = join(ROOT, "vendor", `sqlite-vec-${platform}`, filename);
-  if (existsSync(vendored)) return { filename, path: vendored, platform };
-
-  return null;
-}
-
 async function main() {
   const targetFlag = process.argv.find(a => a.startsWith("--target="));
   const target = targetFlag ? targetFlag.split("=")[1] : "bun";
@@ -320,6 +278,10 @@ async function main() {
   const buildType = typeFlag ? typeFlag.split("=")[1] : "";
   const seedFlag = process.argv.find(a => a.startsWith("--seed="));
   const seedData = seedFlag ? seedFlag.split("=")[1] : "{}";
+  // Stamped build version handed down by a parent installer build. null when
+  // this invocation is the top-level one (nothing stamped it).
+  const versionFlag = process.argv.find(a => a.startsWith("--version="));
+  const versionOverride = versionFlag ? versionFlag.split("=")[1] : null;
 
   // Clean stale tsc output directories and caches that can shadow source files
   await rm(join(ROOT, "_shared", "dist"), { recursive: true, force: true });
@@ -333,14 +295,38 @@ async function main() {
   await rm(join(ROOT, "_frontend", "tsconfig.tsbuildinfo"), { force: true });
 
   if (buildType === "installer") {
+    // Allocate the stamped build version once, here, and forward it to both
+    // child builds. The counter lives in PACKAGE_DIR/.installer-build.json and
+    // resets automatically when a push bumps the base version.
+    const installerVersion =
+      versionOverride ??
+      (await allocateInstallerVersion({ pkgDir: PACKAGE_DIR, base: VERSION })).version;
+    console.log(`Installer version: ${installerVersion} (base ${VERSION})`);
     console.log("=== Installer build — building base binary first ===");
-    await run(["bun", "run", "scripts/build-prod.ts", `--target=${target}`], ROOT);
+    await run(
+      ["bun", "run", "scripts/build-prod.ts", `--target=${target}`, `--version=${installerVersion}`],
+      ROOT
+    );
     console.log("\n=== Building installer ===");
-    await run(["bun", "run", "scripts/build-installer.ts", `--target=${target}`, `--seed=${seedData}`], ROOT);
+    await run(
+      [
+        "bun",
+        "run",
+        "scripts/build-installer.ts",
+        `--target=${target}`,
+        `--seed=${seedData}`,
+        `--version=${installerVersion}`,
+      ],
+      ROOT
+    );
     // build-installer.ts cleans up the intermediate base binary
     console.log("\n=== Installer build complete ===");
     return;
   }
+
+  // Non-installer builds (plain / portable, and the intermediate binary an
+  // installer build compiles) keep the stamped version when handed one.
+  const buildVersion = versionOverride ?? VERSION;
 
   console.log("=== visual-studio-harness prod build ===");
   console.log(`Project:    ${PROJECT}`);
@@ -377,7 +363,7 @@ async function main() {
   const VEC0_EMBED_PATH = join(ROOT, "_backend", "src", "generated", "vec0-embed.ts");
   const vecPkg = Bun.resolveSync("sqlite-vec/package.json", join(ROOT, "_backend", "src"));
   const vecRoot = join(dirname(vecPkg), "..");
-  const vec0Lib = vec0LibForTarget(vecRoot, target);
+  const vec0Lib = vec0LibForTarget(ROOT, vecRoot, target);
   if (vec0Lib) {
     const vec0Buf = await readFile(vec0Lib.path);
     const vec0B64 = vec0Buf.toString("base64");
@@ -418,11 +404,8 @@ export const VEC0_SO_FILENAME = ${JSON.stringify(vec0Lib.filename)};
 
   // Derive output filename with target + type
   const targetShort = target === "bun" ? "" : target.replace(/^bun-/, "") + "-";
-  const outputName = `VSH_v${VERSION}-${targetShort}${buildType}`;
-  const outputPath = join(
-    process.env.PACKAGE_DIR || PACKAGE_DIR,
-    outputName + exeSuffixForTarget(target)
-  );
+  const outputName = `VSH_v${buildVersion}-${targetShort}${buildType}`;
+  const outputPath = join(PACKAGE_DIR, outputName + exeSuffixForTarget(target));
 
   // 3. Compile standalone binary into data/prod/
   console.log("\n[3/3] Compiling standalone binary...");
@@ -446,7 +429,7 @@ export const VEC0_SO_FILENAME = ${JSON.stringify(vec0Lib.filename)};
       "--define",
       `process.env.BUILD_TIMESTAMP="${new Date().toISOString()}"`,
       "--define",
-      `process.env.APP_VERSION="${VERSION}"`,
+      `process.env.APP_VERSION="${buildVersion}"`,
       "--define",
       `process.env.VSH_BUILD_COMMIT="${getBuildCommit()}"`,
     ],

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ConfigFile } from "../../../_shared/types";
+import { DEFAULT_DICTATION } from "../../../_shared/types/dictation";
 import { getConfig, updateConfig as apiUpdateConfig, listAgents } from "../lib/api";
 import { wsClient } from "../lib/ws";
 
@@ -25,7 +26,7 @@ async function mergeAgentFiles(config: ConfigFile): Promise<ConfigFile> {
 }
 
 export const useConfigStore = create<ConfigState>((set) => ({
-  config: { providers: [] },
+  config: { dictation: DEFAULT_DICTATION, providers: [] },
   loading: true,
   fetch: async () => {
     set({ loading: true });

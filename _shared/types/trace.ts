@@ -113,6 +113,15 @@ export interface TurnContextRef {
 
 // ── Read-model types ─────────────────────────────────────────────────
 
+/**
+ * Who authored a turn's user content.
+ * - 'user': a real user send (including the explicit Continue action).
+ * - 'auto_continue': a nudge prompt injected by the auto-continue loop. The
+ *   turn is a full participant in model context; the chat UI may hide its
+ *   bubble from the transcript.
+ */
+export type TurnOrigin = "user" | "auto_continue";
+
 export interface TurnSummary {
   turnNumber: number;
   status: TurnStatus;

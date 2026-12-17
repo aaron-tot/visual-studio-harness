@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { APP_SLUG, APP_TITLE, APP_HOMEPAGE, identityHeaders, getAppVersion } from "./identity";
+import {
+  APP_SLUG,
+  APP_TITLE,
+  APP_HOMEPAGE,
+  OPENCODE_SESSION_HEADER,
+  identityHeaders,
+  getAppVersion,
+} from "./identity";
 
 describe("identity headers", () => {
   test("full header set for session + parent", () => {
@@ -7,6 +14,7 @@ describe("identity headers", () => {
     expect(headers).toMatchObject({
       "X-Session-Id": "s1",
       "x-session-affinity": "s1",
+      [OPENCODE_SESSION_HEADER]: "s1",
       "x-parent-session-id": "p1",
       "User-Agent": `${APP_SLUG}/${getAppVersion()}`,
       "X-Title": APP_TITLE,
@@ -18,6 +26,7 @@ describe("identity headers", () => {
     const headers = identityHeaders({});
     expect(headers["X-Session-Id"]).toBeUndefined();
     expect(headers["x-session-affinity"]).toBeUndefined();
+    expect(headers[OPENCODE_SESSION_HEADER]).toBeUndefined();
     expect(headers["x-parent-session-id"]).toBeUndefined();
   });
 
@@ -25,6 +34,7 @@ describe("identity headers", () => {
     const headers = identityHeaders({ sessionId: "" });
     expect(headers["X-Session-Id"]).toBeUndefined();
     expect(headers["x-session-affinity"]).toBeUndefined();
+    expect(headers[OPENCODE_SESSION_HEADER]).toBeUndefined();
     expect(headers["x-parent-session-id"]).toBeUndefined();
   });
 

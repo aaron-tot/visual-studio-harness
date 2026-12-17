@@ -8,6 +8,11 @@ export interface RetryCountdownState {
   errorLabel: string;
 }
 
+export interface SendMessageOptions {
+  /** Leave stagedChatInput and its persisted draft untouched (e.g. approval button). */
+  preserveDraft?: boolean;
+}
+
 export interface ChatState {
   messages: Message[];
   /** True when older turns exist on the server to load via loadOlderMessages. */
@@ -55,7 +60,7 @@ export interface ChatState {
   setInspectedTurnId: (turnId: number | null) => void;
   stagedChatInput: string;
   stageChatInput: (content: string | ((prev: string) => string)) => void;
-  sendMessage: (content: string, config: SessionConfig) => void;
+  sendMessage: (content: string, config: SessionConfig, options?: SendMessageOptions) => void;
   contextFirstTurnNumber: number | null;
   setContextFirstTurnNumber: (tn: number | null) => void;
   contextConfigMode: "sliding" | "fixed";

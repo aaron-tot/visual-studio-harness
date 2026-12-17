@@ -13,12 +13,14 @@ interface SummarizationCardProps {
   fallbackModel?: string;
   promptMd?: string;
   includePriorSummary?: boolean;
+  includeLatestUserMessage?: boolean;
   safetyMargin?: number;
   priorTurns?: number;
   onModel: (model: string | null) => void;
   onFallbackModel: (model: string | null) => void;
   onPromptMd: (path: string | null) => void;
   onIncludePriorSummary: (value: boolean) => void;
+  onIncludeLatestUserMessage: (value: boolean) => void;
   onSafetyMargin: (value: number) => void;
   onPriorTurns: (value: number) => void;
 }
@@ -30,12 +32,14 @@ export function SummarizationCard({
   fallbackModel,
   promptMd,
   includePriorSummary,
+  includeLatestUserMessage,
   safetyMargin,
   priorTurns,
   onModel,
   onFallbackModel,
   onPromptMd,
   onIncludePriorSummary,
+  onIncludeLatestUserMessage,
   onSafetyMargin,
   onPriorTurns,
 }: SummarizationCardProps) {
@@ -365,6 +369,27 @@ export function SummarizationCard({
             <div className="text-xs text-zinc-500 mt-0.5">
               When generating a new summary, feed in the most recent earlier summary
               so the new summary is written in context of what came before.
+            </div>
+          </div>
+        </label>
+
+        {/* Include the message that triggered auto-compaction */}
+        <label className="flex items-start gap-3 cursor-pointer group">
+          <input
+            type="checkbox"
+            checked={includeLatestUserMessage ?? true}
+            onChange={(e) => onIncludeLatestUserMessage(e.target.checked)}
+            className="mt-0.5 rounded border-zinc-600 bg-zinc-800 text-blue-500 focus:ring-blue-500/30"
+          />
+          <div>
+            <div className="text-sm text-zinc-200 group-hover:text-zinc-100">
+              Include latest user message
+            </div>
+            <div className="text-xs text-zinc-500 mt-0.5">
+              When auto compaction fires, also send the message that triggered it to the
+              summarizer (appended last, marked as the upcoming message). It is never
+              summarized — it just tells the summarizer which parts of the history matter now.
+              The triggering message is still sent to the agent as normal.
             </div>
           </div>
         </label>

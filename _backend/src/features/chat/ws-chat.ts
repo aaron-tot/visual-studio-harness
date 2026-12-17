@@ -235,7 +235,7 @@ export async function handleChatMessage(socket: WebSocket, msg: any, dataDir: st
         windowUnit: config.autoContinueOnToolEndWindowUnit ?? "minutes",
         prompt: config.autoContinueOnToolEndPrompt ?? AUTO_CONTINUE_MSG,
         runTurn: (content) =>
-          runContinuationTurn({ dataDir, config, sessionId, content, streamHandlers: handlers, sessionAborts, cancelSession, socket }),
+          runContinuationTurn({ dataDir, config, sessionId, content, origin: "auto_continue", streamHandlers: handlers, sessionAborts, cancelSession, socket }),
         isCancelled: () => wasUserCancelled(sessionId),
         onCapExhausted: (last) => {
           if (last.turnId != null) {
@@ -263,7 +263,7 @@ export async function handleChatMessage(socket: WebSocket, msg: any, dataDir: st
         windowUnit: config.autoContinueOnThinkingEndWindowUnit ?? "minutes",
         prompt: config.autoContinueOnThinkingEndPrompt ?? AUTO_CONTINUE_THINKING_MSG,
         runTurn: (content) =>
-          runContinuationTurn({ dataDir, config, sessionId, content, streamHandlers: handlers, sessionAborts, cancelSession, socket }),
+          runContinuationTurn({ dataDir, config, sessionId, content, origin: "auto_continue", streamHandlers: handlers, sessionAborts, cancelSession, socket }),
         isCancelled: () => wasUserCancelled(sessionId),
         onCapExhausted: (last) => {
           if (last.turnId != null) {
@@ -282,7 +282,7 @@ export async function handleChatMessage(socket: WebSocket, msg: any, dataDir: st
 
     const continued = consumePendingContinue(sessionId);
     if (continued && !socketClosed && !wasUserCancelled(sessionId)) {
-      const continuedResult = await runContinuationTurn({ dataDir, config, sessionId, content: continued.content, agentName: continued.agentName, streamHandlers: handlers, sessionAborts, cancelSession, socket });
+      const continuedResult = await runContinuationTurn({ dataDir, config, sessionId, content: continued.content, origin: "user", agentName: continued.agentName, streamHandlers: handlers, sessionAborts, cancelSession, socket });
       if (continuedResult) result = continuedResult;
     }
 
@@ -314,6 +314,12 @@ export async function handleChatMessage(socket: WebSocket, msg: any, dataDir: st
         provider: msg.providerName,
         model: msg.modelName,
       });
+      // The socket only carries the error to the UI — without this the backend
+      // console stays silent on any turn-level failure (auto-compaction included).
+      console.error(
+        `[ws-chat] turn failed session=${effectiveSessionId} category=${info.category}: ` +
+        `${info.error ?? String(err)}${info.rawError && info.rawError !== info.error ? ` | raw: ${info.rawError}` : ""}`,
+      );
       const errRetries = err instanceof LlmError ? err.retries : undefined;
       // Send directly to the originating socket — always guaranteed safe.
       emitErrorAndDone(socket, effectiveSessionId, info, streamingTurnId, undefined, undefined, undefined, undefined, errRetries);

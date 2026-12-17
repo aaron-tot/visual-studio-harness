@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useMemo, useCallback, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
 import { useChatStore } from "../../stores/chat";
+import { useConfigStore } from "../../stores/config";
 import { MessageRow } from "./MessageRow";
 import { ContextHistoryLine } from "./ContextHistoryLine";
 import { ThinkingIndicator } from "./parts/ThinkingIndicator";
@@ -248,7 +249,14 @@ export function MessageList() {
   // System messages are normally hidden (never part of the chat thread), but
   // summary-generation markers (role system + isSummary) ARE part of the
   // timeline — they occupy the summary position while generating.
-  const visibleMessages = messages.filter((m) => m.role !== "system" || m.isSummary === true);
+  // Auto-continue nudges stay in history/model context; the user can opt out of
+  // seeing their bubbles. Origin is persisted per turn — never text-matched.
+  const hideAutoContinue = useConfigStore((s) => s.config.autoContinueHideFromChat ?? false);
+  const visibleMessages = messages.filter((m) => {
+    if (m.role === "system") return m.isSummary === true;
+    if (hideAutoContinue && m.isAutoContinue === true) return false;
+    return true;
+  });
   const groupedMessages = groupSummaryTurns(visibleMessages);
 
   return (

@@ -27,9 +27,10 @@ import {
 import { projectSessionChat } from "./project-chat";
 import { readSummarizationPrompt } from "../sessions/summarizer";
 import { runSummaryBlock, type BlockSummaryResult } from "../sessions/summarize-block";
-import { resolveSummarizerContextLimit, perBlockBudget, planChunks, extractPriorTurns } from "../sessions/summary-blocks";
+import { resolveSummarizerContextLimit, perBlockBudget, planChunks, extractPriorTurns, buildUpcomingUserMessage } from "../sessions/summary-blocks";
 import { sendSessionStateToSession, sendToSession } from "../sessions/view-tracker";
 import type { ContextScopeConfig } from "./context-window";
+import { compactionLog } from "./compaction-log";
 
 /** Sessions currently performing an auto compaction (avoids double-firing). */
 const compactingSessions = new Set<string>();
@@ -91,6 +92,8 @@ interface EffectiveAutoConfig {
   fallbackModelRef: string | null;
   promptMd: string | null;
   summarizeIncludePriorSummary: boolean;
+  /** Feed the user message that triggered this compaction to the summarizer. */
+  includeLatestUserMessage: boolean;
   /** Fraction of the summarizer's max context reserved as headroom (0..1). */
   safetyMargin: number;
   /** How many raw turns immediately before the summary range to feed in (>=0). */
@@ -114,7 +117,7 @@ function readScopedCtx(dataDir: string): { global: Record<string, unknown>; work
  * rest of the context config: session (if enabled) > project (if enabled) >
  * global (base). Global is never gated.
  */
-function resolveEffectiveAutoConfig(
+export function resolveEffectiveAutoConfig(
   sessionId: string,
   dataDir: string,
   workspaceRoot?: string,
@@ -135,7 +138,7 @@ function resolveEffectiveAutoConfig(
   const scopeAs = (c: ContextScopeConfig | null | undefined): Record<string, unknown> =>
   (c as Record<string, unknown>) ?? {};
 
-  const val = <T>(key: "autoCompactionEnabled" | "autoCompactionTriggerTokens" | "summarizationModel" | "summarizationFallbackModel" | "summarizationPromptMd" | "summarizeIncludePriorSummary" | "summarizationSafetyMargin" | "summarizationPriorTurns"): T | undefined => {
+  const val = <T>(key: "autoCompactionEnabled" | "autoCompactionTriggerTokens" | "summarizationModel" | "summarizationFallbackModel" | "summarizationPromptMd" | "summarizeIncludePriorSummary" | "summarizationSafetyMargin" | "summarizationPriorTurns" | "summarizeIncludeLatestUserMessage"): T | undefined => {
     if (sessionOn && scopeAs(sessionCtx)[key] !== undefined) return scopeAs(sessionCtx)[key] as T;
     if (projectOn && scopeAs(project)[key] !== undefined) return scopeAs(project)[key] as T;
     if (scopeAs(global)[key] !== undefined) return scopeAs(global)[key] as T;
@@ -149,6 +152,9 @@ function resolveEffectiveAutoConfig(
     fallbackModelRef: val<string>("summarizationFallbackModel") ?? null,
     promptMd: val<string>("summarizationPromptMd") ?? null,
     summarizeIncludePriorSummary: val<boolean>("summarizeIncludePriorSummary") ?? true,
+    // Defaults to true: a scope that predates this field (or any legacy
+    // context-config.json) must still feed the upcoming message to the summarizer.
+    includeLatestUserMessage: val<boolean>("summarizeIncludeLatestUserMessage") ?? true,
     safetyMargin: clampMargin(val<number>("summarizationSafetyMargin") ?? DEFAULT_SAFETY_MARGIN),
     priorTurns: Math.max(0, Math.floor(val<number>("summarizationPriorTurns") ?? 0)),
   };
@@ -257,16 +263,44 @@ function readSummaryText(dataDir: string, summaryTurnId: number): string | null 
 export async function maybeAutoCompact(
   sessionId: string,
   dataDir: string,
-  workspaceRoot?: string,
+  workspaceRoot: string | undefined,
+  incomingUserMessage: string,
 ): Promise<boolean> {
-  if (!dataDir || compactingSessions.has(sessionId)) return false;
+  if (!dataDir || compactingSessions.has(sessionId)) {
+    compactionLog("enter: skipped", {
+      session: sessionId,
+      noDataDir: !dataDir,
+      alreadyCompacting: compactingSessions.has(sessionId),
+    });
+    return false;
+  }
 
   const cfg = resolveEffectiveAutoConfig(sessionId, dataDir, workspaceRoot);
-  if (!cfg.enabled || !cfg.triggerTokens || cfg.triggerTokens <= 0) return false;
+  compactionLog("enter", {
+    session: sessionId,
+    enabled: cfg.enabled,
+    threshold: cfg.triggerTokens,
+    modelRef: cfg.modelRef,
+    fallbackModelRef: cfg.fallbackModelRef ?? null,
+    safetyMargin: cfg.safetyMargin,
+    priorTurns: cfg.priorTurns,
+    includeLatestUserMessage: cfg.includeLatestUserMessage,
+    incomingUserMessageChars: incomingUserMessage.length,
+    workspace: workspaceRoot ?? null,
+  });
+  if (!cfg.enabled || !cfg.triggerTokens || cfg.triggerTokens <= 0) {
+    compactionLog("skip: auto-compaction off or threshold unset", {
+      session: sessionId, enabled: cfg.enabled, threshold: cfg.triggerTokens,
+    });
+    return false;
+  }
 
   const db = getDbForDataDir(dataDir);
   const lastLive = readLastLiveContextUsage(db, sessionId);
-  if (!lastLive) return false;
+  if (!lastLive) {
+    compactionLog("skip: no successful live turn with steps yet", { session: sessionId });
+    return false;
+  }
 
   const lastInputTokens = lastLive.used;
   const latest = getLatestSummaryRange(dataDir, sessionId);
@@ -276,13 +310,29 @@ export async function maybeAutoCompact(
     lastInputTokens,
     lastTurnNumber: lastLive.turnNumber,
     latestSummaryEndTurn: latest?.endTurn ?? null,
-  })) return false;
+  })) {
+    compactionLog("skip: not pending", {
+      session: sessionId,
+      used: lastInputTokens,
+      threshold: cfg.triggerTokens,
+      lastTurn: lastLive.turnNumber,
+      latestSummaryEndTurn: latest?.endTurn ?? null,
+    });
+    return false;
+  }
 
   compactingSessions.add(sessionId);
   emitCompacting(sessionId, true);
+  const startedMs = Date.now();
   try {
-    console.error(`[auto-compaction] session=${sessionId} inputTokens=${lastInputTokens} threshold=${cfg.triggerTokens} → compacting before next message`);
-    await performAutoCompaction(sessionId, dataDir, workspaceRoot, cfg, lastLive.turnNumber);
+    compactionLog("TRIGGERED: compacting before next message", {
+      session: sessionId,
+      used: lastInputTokens,
+      threshold: cfg.triggerTokens,
+      lastTurn: lastLive.turnNumber,
+      latestSummaryEndTurn: latest?.endTurn ?? null,
+    });
+    await performAutoCompaction(sessionId, dataDir, workspaceRoot, cfg, lastLive.turnNumber, incomingUserMessage);
     try {
       sendToSession(sessionId, {
         type: "context_tokens",
@@ -292,7 +342,18 @@ export async function maybeAutoCompact(
         pending: false,
       });
     } catch { /* ignore */ }
+    compactionLog("RESULT: compacted", {
+      session: sessionId, ok: true, durationMs: Date.now() - startedMs,
+    });
     return true;
+  } catch (err) {
+    compactionLog("RESULT: compaction FAILED — send blocked", {
+      session: sessionId,
+      ok: false,
+      durationMs: Date.now() - startedMs,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
   } finally {
     compactingSessions.delete(sessionId);
     emitCompacting(sessionId, false);
@@ -306,13 +367,26 @@ async function performAutoCompaction(
   workspaceRoot: string | undefined,
   cfg: EffectiveAutoConfig,
   endTurnNum: number,
+  incomingUserMessage: string,
 ): Promise<void> {
   const db = getDbForDataDir(dataDir);
 
   // Range to compact: from after the prior summary (or turn 1) through endTurnNum.
   const prior = getLatestSummaryRangeBefore(dataDir, sessionId, endTurnNum);
   const startTurn = prior ? prior.endTurn + 1 : 1;
-  if (startTurn > endTurnNum) return;
+  compactionLog("perform: range", {
+    session: sessionId,
+    startTurn,
+    endTurn: endTurnNum,
+    priorEndTurn: prior?.endTurn ?? null,
+    priorRangeId: prior?.id ?? null,
+  });
+  if (startTurn > endTurnNum) {
+    compactionLog("skip: range already summarized", {
+      session: sessionId, startTurn, endTurn: endTurnNum, priorEndTurn: prior?.endTurn ?? null,
+    });
+    return;
+  }
 
   // Reconstruct the covered turns (user + assistant text, excluding summaries),
   // grouped by conversation turn for both the summarizer input and child clone.
@@ -338,9 +412,28 @@ async function performAutoCompaction(
     }
     if (cur) groups.push(cur);
   }
-  if (groups.length === 0) return;
+  if (groups.length === 0) {
+    compactionLog("skip: no conversation turns reconstructed", {
+      session: sessionId, range: `${startTurn}-${endTurnNum}`, projected: chatMessages.length,
+    });
+    return;
+  }
+  compactionLog("perform: projected", {
+    session: sessionId,
+    projectedMessages: chatMessages.length,
+    groups: groups.length,
+    firstGroupTurn: groups[0]?.turnId ?? null,
+    lastGroupTurn: groups[groups.length - 1]?.turnId ?? null,
+  });
 
   const promptContent = (await readSummarizationPrompt(cfg.promptMd)) ?? `Summarize conversation turns ${startTurn}–${endTurnNum}`;
+
+  // The user message that triggered this compaction (it has no turn yet, so it is
+  // never part of the summarized range). Fed to EVERY block so the whole summary
+  // chain is written with the human's current direction in mind.
+  const upcomingUserMessage = cfg.includeLatestUserMessage && incomingUserMessage.trim()
+    ? buildUpcomingUserMessage(incomingUserMessage.trim())
+    : null;
 
   // Prior chain summary text (always chained — R6: the toggle does not gate
   // block continuity). Cloned into the first child for continuity view.
@@ -368,6 +461,9 @@ async function performAutoCompaction(
     dataDir,
   });
   if (maxContext == null) {
+    compactionLog("BLOCKED: no summarizer context window", {
+      session: sessionId, modelRef: cfg.modelRef, fallbackModelRef: cfg.fallbackModelRef ?? null,
+    });
     throw new AutoCompactionBlockedError(
       `auto-compaction: cannot resolve summarizer context limit for "${cfg.modelRef}"; compaction blocked`,
     );
@@ -382,14 +478,31 @@ async function performAutoCompaction(
   }));
   let boundaries;
   try {
-    boundaries = planChunks({ turns: plannerInput, prioritySummary: priorSummary, prompt: promptContent, budget, priorTurns: priorCtx.turns });
+    boundaries = planChunks({
+      turns: plannerInput,
+      prioritySummary: priorSummary,
+      prompt: promptContent,
+      budget,
+      priorTurns: priorCtx.turns,
+      upcomingUserMessage: upcomingUserMessage ?? undefined,
+    });
   } catch (err) {
     throw new AutoCompactionBlockedError(`auto-compaction: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  console.error(
-    `[auto-compaction] session=${sessionId} range=${startTurn}–${endTurnNum} budget=${budget} blocks=${boundaries.length}`,
-  );
+  compactionLog("perform: plan", {
+    session: sessionId,
+    range: `${startTurn}-${endTurnNum}`,
+    summarizerModel: cfg.modelRef,
+    maxContext,
+    budget,
+    blocks: boundaries.length,
+    promptChars: promptContent.length,
+    priorSummaryChars: priorSummary?.length ?? 0,
+    priorTurns: priorCtx.turns.length,
+    upcomingUserMessageChars: upcomingUserMessage?.content.length ?? 0,
+    plan: boundaries.map((b) => `${groups[b.startIndex]?.turnId ?? "?"}-${groups[b.endIndex]?.turnId ?? "?"}~${b.estimatedTokens}t`),
+  });
 
   // Execute blocks oldest-first, chaining prior summaries + prevRangeId.
   let prevRangeId: number | null = prior?.id ?? null;
@@ -409,6 +522,14 @@ async function performAutoCompaction(
         for (const a of g.assistantContents) blockTurns.push({ role: "assistant", content: a });
       }
 
+      const blockStartedMs = Date.now();
+      compactionLog("block: start", {
+        session: sessionId,
+        blockStartTurn,
+        blockEndTurn,
+        turns: blockTurns.length,
+        estimatedTokens: b.estimatedTokens,
+      });
       const result = await runSummaryBlock({
         dataDir, sessionId, workspaceRoot,
         startTurn: blockStartTurn, endTurn: blockEndTurn,
@@ -416,6 +537,7 @@ async function performAutoCompaction(
         rangeGroups: slice.map((g) => ({ userContent: g.userContent, assistantContents: g.assistantContents })),
         priorTurns: priorCtx.turns,
         priorTurnGroups: priorCtx.groups,
+        latestUserMessage: upcomingUserMessage,
         priorSummary: runningPriorSummary,
         priorCloneGroup: runningPriorCloneGroup,
         prevRangeId,
@@ -424,12 +546,27 @@ async function performAutoCompaction(
         promptMd: cfg.promptMd,
         initiator: "auto",
       });
+      compactionLog("block: done", {
+        session: sessionId,
+        blockStartTurn,
+        blockEndTurn,
+        summaryTurn: result.summaryTurnNumber,
+        rangeId: result.rangeId,
+        summaryTokens: result.summaryTokens,
+        originalTokens: result.originalTokens,
+        childSession: result.childSessionId,
+        durationMs: Date.now() - blockStartedMs,
+      });
       lastGood = result;
       prevRangeId = result.rangeId;
       runningPriorSummary = result.summaryText;
       runningPriorCloneGroup = { userContent: promptContent, assistantContents: [result.summaryText] };
     }
   } catch (err) {
+    compactionLog("BLOCK FAILED", {
+      session: sessionId, lastGoodRangeId: prevRangeId ?? null,
+      error: err instanceof Error ? err.message : String(err),
+    });
     // Partial success: pin to the last good block; keep the send blocked (R7/R8).
     if (lastGood) pinContextTo(sessionId, dataDir, lastGood.summaryTurnNumber);
     throw new AutoCompactionBlockedError(
@@ -441,9 +578,13 @@ async function performAutoCompaction(
   if (lastGood) {
     pinContextTo(sessionId, dataDir, lastGood.summaryTurnNumber);
   }
-  console.error(
-    `[auto-compaction] ok session=${sessionId} range=${startTurn}–${endTurnNum} blocks=${boundaries.length} summaryTurn=${lastGood?.summaryTurnNumber ?? null}`,
-  );
+  compactionLog("perform: complete — pinned", {
+    session: sessionId,
+    range: `${startTurn}-${endTurnNum}`,
+    blocks: boundaries.length,
+    summaryTurn: lastGood?.summaryTurnNumber ?? null,
+    rangeId: prevRangeId,
+  });
 }
 
 /** Pin the session context to a summary turn (fixed mode). */

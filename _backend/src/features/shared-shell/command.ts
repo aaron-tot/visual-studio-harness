@@ -25,6 +25,9 @@ function bufferEndsOnPrompt(buffer: string): boolean {
   return /[$#]\s*$/.test(last);
 }
 
+/** How long output must be still before a trailing prompt is treated as final. */
+const PROMPT_SETTLE_MS = 150;
+
 function extractCommandOutput(buffer: string, startIndex: number): string {
   const raw = stripAnsi(buffer.slice(startIndex));
   const nl = raw.indexOf("\n");
@@ -86,7 +89,8 @@ export async function runShellCommandOn(
 }
 
 /** Parse `__VSH_EXIT:<marker>:<code>` from a command transcript, stripping the
- *  echoed command line and the exit-sentinel line from the returned output. */
+ *  echoed command line, the echoed sentinel command, and the exit-sentinel line
+ *  (plus any prompt line the shell reprints before the sentinel runs). */
 function extractExitResult(raw: string, marker: string): { output: string; exitCode: number | null } {
   const lines = stripAnsi(raw).split("\n");
   let exitCode: number | null = null;
@@ -100,15 +104,26 @@ function extractExitResult(raw: string, marker: string): { output: string; exitC
       break;
     }
   }
-  // Drop the echoed command line (index 0) and the exit-sentinel line.
-  const out = lines.slice(1, exitLineIdx === -1 ? lines.length : exitLineIdx);
+  const end = exitLineIdx === -1 ? lines.length : exitLineIdx;
+  // Drop the echoed command (index 0), any line carrying the sentinel (the
+  // echoed `echo` command and the sentinel output), and trailing prompt lines.
+  const out = lines.slice(1, end).filter((l) => !l.includes(`__VSH_EXIT:${marker}`));
+  while (out.length > 0 && bufferEndsOnPrompt(out[out.length - 1])) out.pop();
   return { output: out.join("\n").trim(), exitCode };
 }
 
-/** Write `command` then an exit-code sentinel, resolving when the sentinel
- *  appears in the PTY buffer (or on timeout with partial output). Does not rely
- *  on a visible prompt, so it works on non-interactive/private shells, and a
- *  hung interactive command (e.g. ssh) times out without killing the session. */
+/** Run `command` and capture its output + exit code, without ever feeding the
+ *  exit sentinel into a foreground stdin consumer.
+ *
+ *  A PTY is a real TTY, so a command like `git diff`/`less`/`ssh` can take over
+ *  the foreground. If the sentinel were written immediately it would be typed
+ *  into that process instead of being executed by the shell — the sentinel would
+ *  never appear and every later command would be swallowed too. So the sentinel
+ *  is only written AFTER the shell returns to a prompt (output settled + prompt
+ *  tail). If the command instead holds the shell in a foreground process, on
+ *  timeout we interrupt it with Ctrl-C so the shell is usable again and return
+ *  the partial output with `timedOut: true`. A command still producing output at
+ *  the deadline is left running (no interrupt). */
 export async function runShellCommandResultOn(
   lookup: ManagedLookup,
   id: string,
@@ -132,13 +147,49 @@ export async function runShellCommandResultOn(
   const startIndex = live.buffer.length;
   const marker = `__VSH_EXIT_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
   lookup.write(id, `${command}\n`);
-  lookup.write(id, `echo "__VSH_EXIT:${marker}:$?"\n`);
 
   return new Promise((resolve) => {
     const deadline = Date.now() + timeoutMs;
+    let phase: "prompt" | "exit" = "prompt";
+    let lastLen = startIndex;
+    let stillAt = Date.now();
+
     const poll = setInterval(() => {
       const buffer = lookup.get(id)?.buffer ?? "";
       const tail = buffer.slice(startIndex);
+
+      if (buffer.length !== lastLen) {
+        lastLen = buffer.length;
+        stillAt = Date.now();
+      }
+      const settled = Date.now() - stillAt >= PROMPT_SETTLE_MS;
+
+      if (phase === "prompt") {
+        // Command returned to a shell prompt → safe to run the exit sentinel.
+        if (buffer.length > startIndex && settled && bufferEndsOnPrompt(tail)) {
+          lookup.write(id, `echo "__VSH_EXIT:${marker}:$?"\n`);
+          phase = "exit";
+          return;
+        }
+        if (Date.now() > deadline) {
+          clearInterval(poll);
+          // Output stopped but never returned to a prompt: a foreground process
+          // (pager/ssh/stdin-reader) is holding the shell. Interrupt it so the
+          // persistent shell isn't left trapping every later command.
+          if (settled && !bufferEndsOnPrompt(tail)) {
+            try {
+              lookup.write(id, "\x03");
+            } catch {
+              /* best-effort interrupt */
+            }
+          }
+          resolve({ output: extractExitResult(tail, marker).output, exitCode: null, timedOut: true });
+          return;
+        }
+        return;
+      }
+
+      // phase === "exit": the sentinel is running; wait for its exit line.
       const exit = extractExitResult(tail, marker);
       if (exit.exitCode !== null) {
         clearInterval(poll);
@@ -147,8 +198,7 @@ export async function runShellCommandResultOn(
       }
       if (Date.now() > deadline) {
         clearInterval(poll);
-        // Surface partial interactive output (e.g. ssh) on timeout.
-        resolve({ output: extractExitResult(tail, marker).output, exitCode: null, timedOut: true });
+        resolve({ output: exit.output, exitCode: null, timedOut: true });
       }
     }, 50);
   });

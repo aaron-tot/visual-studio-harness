@@ -3,6 +3,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useChatStore } from "../../stores/chat";
 import { CustomElementEditor } from "./CustomElementEditor";
 import {
+  clearElementRenderCache,
   deleteCustomElement,
   listCustomElements,
   saveCustomElement,
@@ -69,6 +70,7 @@ export function CustomElementsPanel({ sessionId }: Props) {
         description: "",
         html: STARTER_HTML,
       });
+      clearElementRenderCache();
       await load();
       setSelected({ name, scope: "project" });
     } catch (err) {
@@ -85,6 +87,7 @@ export function CustomElementsPanel({ sessionId }: Props) {
         workspaceRoot,
         sessionId,
       });
+      clearElementRenderCache();
       if (selected?.name === entry.name) setSelected(null);
       await load();
     } catch (err) {

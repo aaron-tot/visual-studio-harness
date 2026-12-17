@@ -76,7 +76,7 @@ export function registerCustomChatElementsRoutes(app: FastifyInstance, dataDir: 
 
   app.post("/api/custom-chat-elements/:name/render", async (request, reply) => {
     const { name } = request.params as { name: string };
-    const body = request.body as ScopeQuery & { data?: unknown; dataFile?: string };
+    const body = request.body as ScopeQuery & { data?: unknown; dataFile?: string; preview?: boolean };
     try {
       const workspaceRoot = body?.workspaceRoot;
       return await buildRenderDocument(
@@ -88,6 +88,7 @@ export function registerCustomChatElementsRoutes(app: FastifyInstance, dataDir: 
           sessionId: body?.sessionId,
           data: body?.data,
           dataFile: body?.dataFile,
+          preview: body?.preview === true,
         },
         createRestPathResolver({ dataDir, workspaceRoot, sessionId: body?.sessionId }),
       );

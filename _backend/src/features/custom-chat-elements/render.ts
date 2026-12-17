@@ -22,6 +22,8 @@ export interface RenderRequest {
   sessionId?: string;
   data?: unknown;
   dataFile?: string;
+  /** Settings preview: render the markup as-is, skipping dataSchema validation. */
+  preview?: boolean;
 }
 
 export type PathResolver = (userPath: string) => Promise<string>;
@@ -92,7 +94,9 @@ export async function buildRenderDocument(
     resolvePath,
   );
 
-  const validation = validateAgainstSchema(element.dataSchema, payload.value);
+  const validation = request.preview
+    ? { ok: true, errors: [] }
+    : validateAgainstSchema(element.dataSchema, payload.value);
   if (!validation.ok) {
     const details = validation.errors
       .map((error) => `- ${error.path}: ${error.message}`)

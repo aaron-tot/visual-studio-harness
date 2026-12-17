@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { SandboxedFrame } from "../markdown/SandboxedFrame";
 import {
   createElementSnapshot,
-  renderCustomElement,
+  renderElementCached,
   snapshotUrl,
   type RenderResponse,
 } from "../../../features/custom-chat-elements/api";
@@ -25,13 +25,6 @@ type RenderState =
   | { status: "loading" }
   | { status: "ready"; render: RenderResponse }
   | { status: "error"; message: string };
-
-/** Dedupes identical renders across re-mounts of the same message part. */
-const renderCache = new Map<string, Promise<RenderResponse>>();
-
-function cacheKey(name: string, body: Record<string, unknown>): string {
-  return JSON.stringify([name, body]);
-}
 
 /**
  * Inline render for a completed `custom_chat_element` render call: the
@@ -60,14 +53,7 @@ export function ChatElementPart({
     if (pending) return;
     let cancelled = false;
     setState({ status: "loading" });
-    const key = cacheKey(name, body);
-    let inflight = renderCache.get(key);
-    if (!inflight) {
-      inflight = renderCustomElement(name, body);
-      renderCache.set(key, inflight);
-      inflight.catch(() => renderCache.delete(key));
-    }
-    inflight.then(
+    renderElementCached(name, body).then(
       (render) => {
         if (!cancelled) setState({ status: "ready", render });
       },
@@ -98,6 +84,7 @@ export function ChatElementPart({
 
   const title = state.status === "ready" ? state.render.title : name;
   const version = state.status === "ready" ? state.render.version : null;
+  const scopeLabel = state.status === "ready" ? state.render.scope : null;
 
   return (
     <div
@@ -109,6 +96,9 @@ export function ChatElementPart({
         <span className="rounded bg-zinc-800/80 px-1 py-0.5 text-[9px] uppercase tracking-wide text-zinc-500">
           custom element
         </span>
+        {scopeLabel !== null && (
+          <span className="text-[10px] text-zinc-600">{scopeLabel}</span>
+        )}
         {version !== null && (
           <span className="text-[10px] text-zinc-600">v{version}</span>
         )}

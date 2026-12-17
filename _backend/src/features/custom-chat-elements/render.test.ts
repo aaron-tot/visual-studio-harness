@@ -80,6 +80,15 @@ describe("buildRenderDocument", () => {
     ).rejects.toThrow(/not found/);
   });
 
+  test("preview renders without validating the payload", async () => {
+    await seed();
+    const rendered = await buildRenderDocument(
+      { dataDir, workspaceRoot, name: "report", data: {}, preview: true },
+      async (p) => p,
+    );
+    expect(rendered.html).toContain("window.__DATA__ = {}");
+  });
+
   test("RenderError is thrown for schema violations", async () => {
     await seed();
     await expect(

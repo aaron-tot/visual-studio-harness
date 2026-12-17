@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { SandboxedFrame } from "../chat/markdown/SandboxedFrame";
 import {
+  clearElementRenderCache,
   getCustomElement,
   renderCustomElement,
   restoreCustomElement,
@@ -78,6 +79,7 @@ export function CustomElementEditor({ name, scope, workspaceRoot, sessionId, onS
         dataSchema,
         sampleData: detail?.sampleData,
       });
+      clearElementRenderCache();
       setMessage(`Saved v${saved.version}`);
       await load();
       onSaved();
@@ -96,6 +98,7 @@ export function CustomElementEditor({ name, scope, workspaceRoot, sessionId, onS
         workspaceRoot,
         sessionId,
         data: detail?.sampleData ?? {},
+        preview: true,
       });
       setPreview(rendered.html);
     } catch (err) {
@@ -107,6 +110,7 @@ export function CustomElementEditor({ name, scope, workspaceRoot, sessionId, onS
     setError(null);
     try {
       await restoreCustomElement(name, version, { scope, workspaceRoot, sessionId });
+      clearElementRenderCache();
       setMessage(`Restored v${version} as a new version`);
       await load();
       onSaved();

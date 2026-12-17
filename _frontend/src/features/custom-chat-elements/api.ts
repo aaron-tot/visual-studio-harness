@@ -108,7 +108,7 @@ export async function restoreCustomElement(
 
 export async function renderCustomElement(
   name: string,
-  body: ElementScopeQuery & { data?: unknown; dataFile?: string },
+  body: ElementScopeQuery & { data?: unknown; dataFile?: string; preview?: boolean },
 ): Promise<RenderResponse> {
   return request<RenderResponse>(`/api/custom-chat-elements/${encodeURIComponent(name)}/render`, {
     method: "POST",
@@ -124,6 +124,28 @@ export async function createElementSnapshot(
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+/** Dedupes identical renders across re-mounts of the same message part. */
+const renderCache = new Map<string, Promise<RenderResponse>>();
+
+export function renderElementCached(
+  name: string,
+  body: ElementScopeQuery & { data?: unknown; dataFile?: string },
+): Promise<RenderResponse> {
+  const key = JSON.stringify([name, body]);
+  let inflight = renderCache.get(key);
+  if (!inflight) {
+    inflight = renderCustomElement(name, body);
+    renderCache.set(key, inflight);
+    inflight.catch(() => renderCache.delete(key));
+  }
+  return inflight;
+}
+
+/** Drop cached renders — call after an element is saved, restored or deleted. */
+export function clearElementRenderCache(): void {
+  renderCache.clear();
 }
 
 export function snapshotUrl(id: string): string {

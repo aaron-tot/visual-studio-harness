@@ -1,4 +1,6 @@
 import type { Components } from "react-markdown";
+import { HtmlBlock } from "./HtmlBlock";
+import { extractHtmlFence } from "./html-fence";
 
 /** Shared element overrides for chat markdown (assistant messages). */
 export const markdownComponents: Components = {
@@ -61,11 +63,15 @@ export const markdownComponents: Components = {
       </code>
     );
   },
-  pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded-md border border-zinc-700 bg-zinc-950 p-3 text-[12px] leading-relaxed">
-      {children}
-    </pre>
-  ),
+  pre: ({ children, node }) => {
+    const html = extractHtmlFence(node);
+    if (html !== null) return <HtmlBlock html={html} />;
+    return (
+      <pre className="my-2 overflow-x-auto rounded-md border border-zinc-700 bg-zinc-950 p-3 text-[12px] leading-relaxed">
+        {children}
+      </pre>
+    );
+  },
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
       <table className="w-full border-collapse text-left text-xs text-zinc-300">{children}</table>
